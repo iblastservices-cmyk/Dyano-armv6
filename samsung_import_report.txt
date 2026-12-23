@@ -1,0 +1,12 @@
+OK   | device/samsung/tassve | https://github.com/broadcomCM/android_device_samsung_tassve.git
+OK   | device/samsung/tassve-alberto | https://github.com/Alberto96/android_device_samsung_tassve.git
+OK   | device/samsung/tass | https://github.com/psyke83/android_device_samsung_tass.git
+OK   | device/samsung/gio | https://github.com/androidarmv6/android_device_samsung_gio.git
+OK   | device/samsung/gio-old | https://github.com/ItachiSan/android_device_samsung_gio-old.git
+OK   | device/samsung/cooper | https://github.com/androidarmv6/android_device_samsung_cooper.git
+OK   | device/samsung/cooperve | https://github.com/androidarmv6/android_device_samsung_cooperve.git
+OK   | device/samsung/beni | https://github.com/speedbot/android_device_samsung_beni.git
+OK   | vendor/samsung/beni | https://github.com/speedbot/android_vendor_samsung_beni.git
+OK   | device/samsung/totoro | https://github.com/androidarmv6/android_device_samsung_totoro.git
+OK   | kernel/samsung/msm7x27 | https://github.com/mirror-androidarmv6/android_kernel_samsung_msm7x27.git
+OK   | vendor/samsung/msm7x27 | https://github.com/mirror-androidarmv6/android_vendor_samsung.git

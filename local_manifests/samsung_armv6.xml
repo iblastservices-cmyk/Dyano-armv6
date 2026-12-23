@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="local" fetch="." />
+  <default revision="dm-4.4" remote="local" />
+  <project path="device/samsung/tassve" name="device/samsung/tassve" />
+  <project path="kernel/samsung/bcm21553" name="kernel/samsung/bcm21553" />
+  <project path="vendor/samsung/tassve" name="vendor/samsung/tassve" />
+  <project path="device/samsung/tass" name="device/samsung/tass" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/tass" name="vendor/samsung/tass" />
+  <project path="device/samsung/gio" name="device/samsung/gio" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/gio" name="vendor/samsung/gio" />
+  <project path="device/samsung/cooper" name="device/samsung/cooper" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/cooper" name="vendor/samsung/cooper" />
+  <project path="device/samsung/beni" name="device/samsung/beni" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/beni" name="vendor/samsung/beni" />
+  <project path="device/samsung/totoro" name="device/samsung/totoro" />
+  <project path="kernel/samsung/bcm21553" name="kernel/samsung/bcm21553" />
+  <project path="vendor/samsung/totoro" name="vendor/samsung/totoro" />
+  <project path="device/samsung/cooperve" name="device/samsung/cooperve" />
+  <project path="kernel/samsung/bcm21553" name="kernel/samsung/bcm21553" />
+  <project path="vendor/samsung/cooperve" name="vendor/samsung/cooperve" />
+  <project path="device/samsung/luisa" name="device/samsung/luisa" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/luisa" name="vendor/samsung/luisa" />
+  <project path="device/samsung/trebon" name="device/samsung/trebon" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/trebon" name="vendor/samsung/trebon" />
+  <project path="device/samsung/jena" name="device/samsung/jena" />
+  <project path="kernel/samsung/msm7x27" name="kernel/samsung/msm7x27" />
+  <project path="vendor/samsung/jena" name="vendor/samsung/jena" />
+</manifest>
