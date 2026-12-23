@@ -1,59 +1,170 @@
-name: Per-Device DM-4.4 Specs & Core Extras
+name: Samsung ARMv6 DM-4.4 Complete Workflow
 
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: "Device codename from devices.csv or 'all'"
+      clone_known:
+        description: "Try cloning known Samsung ARMv6 repos first (non-blocking)"
         required: true
-        default: "all"
-        type: string
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
 
 permissions:
   contents: write
 
 jobs:
-  generate:
+  build-tree:
     runs-on: ubuntu-22.04
+    timeout-minutes: 240
     env:
-      TARGET: ${{ inputs.target }}
+      DM_BRANCH: "dm-4.4"
+      CLONE_KNOWN: ${{ inputs.clone_known }}
+      GIT_TERMINAL_PROMPT: "0"
 
     steps:
-      - name: Checkout repository
+      - name: Checkout dm-4.4 only
         uses: actions/checkout@v4
+        with:
+          ref: dm-4.4
 
-      - name: Generate 3 core specs, missing extras, and Dyanogenmod app stub per device
+      - name: Prepare Samsung-only folders, store slot, and bootanimation
         run: |
           set -euo pipefail
-          test -f devices.csv
+          mkdir -p assets/store vendor/dyano/prebuilt/store vendor/dyano/config local_manifests
 
-          mkdir -p vendor/dyano/prebuilt
+          # Remove non-Samsung trees while keeping vendor/dyano
+          for root_dir in device kernel vendor; do
+            if [ -d "$root_dir" ]; then
+              for entry in "$root_dir"/*; do
+                [ -e "$entry" ] || continue
+                base="$(basename "$entry")"
+                if [ "$root_dir" = "vendor" ] && [ "$base" = "dyano" ]; then
+                  continue
+                fi
+                if [ "$base" != "samsung" ]; then
+                  rm -rf "$entry"
+                fi
+              done
+            fi
+          done
 
-          # Attach verified bootanimation if present
+          # Store slot placeholder
+          if [ ! -f "assets/store/README.txt" ]; then
+            cat <<'EOF' > assets/store/README.txt
+          Place Dyanogenmod Store APK(s) here (e.g. DyanoStore.apk).
+          EOF
+          fi
+
+          # Copy store APKs if present
+          shopt -s nullglob
+          store_apks=(assets/store/*.apk)
+          if [ ${#store_apks[@]} -gt 0 ]; then
+            cp -f "${store_apks[@]}" "vendor/dyano/prebuilt/store/"
+          fi
+          shopt -u nullglob
+
+          # Verify and copy bootanimation.zip if present
           if [ -f "assets/bootanimation.zip" ]; then
             unzip -tq "assets/bootanimation.zip" >/dev/null
             cp -f "assets/bootanimation.zip" "vendor/dyano/prebuilt/bootanimation.zip"
           fi
 
+          # Common Dyanogenmod 4.4 config (no CyanogenMod references)
+          cat <<'EOF' > vendor/dyano/config/common.mk
+          DM_BRAND := Dyanogenmod
+          DM_SERIES := dm-4.4
+          DM_ARCH := armv6
+
+          PRODUCT_BRAND := Dyanogenmod
+          PRODUCT_PROPERTY_OVERRIDES += \
+              ro.dyanogenmod.brand=Dyanogenmod \
+              ro.dyanogenmod.series=$(DM_SERIES) \
+              ro.dyanogenmod.arch=$(DM_ARCH)
+
+          ifneq ($(wildcard vendor/dyano/prebuilt/bootanimation.zip),)
+          PRODUCT_COPY_FILES += \
+              vendor/dyano/prebuilt/bootanimation.zip:system/media/bootanimation.zip
+          endif
+
+          DM_STORE_APKS := $(wildcard vendor/dyano/prebuilt/store/*.apk)
+          PRODUCT_COPY_FILES += $(foreach apk,$(DM_STORE_APKS),$(apk):system/app/$(notdir $(apk)))
+          EOF
+
+          # Samsung ARMv6 devices catalog
+          cat <<'EOF' > devices.csv
+          codename,brand,model,platform,branch
+          tassve,samsung,GT-S5570I,bcm21553,dm-4.4
+          tass,samsung,GT-S5570,msm7x27,dm-4.4
+          gio,samsung,GT-S5660,msm7x27,dm-4.4
+          cooper,samsung,GT-S5830,msm7x27,dm-4.4
+          beni,samsung,GT-S5670,msm7x27,dm-4.4
+          totoro,samsung,GT-S5360,bcm21553,dm-4.4
+          cooperve,samsung,GT-S5830i,bcm21553,dm-4.4
+          luisa,samsung,GT-S5570B,msm7x27,dm-4.4
+          trebon,samsung,GT-S7500,msm7x27,dm-4.4
+          jena,samsung,GT-S7500L,msm7x27,dm-4.4
+          EOF
+
+      - name: Import known Samsung ARMv6 repos sequentially (non-blocking)
+        if: ${{ inputs.clone_known == 'true' }}
+        run: |
+          set -euo pipefail
+          SAMSUNG_REPOS=(
+            "device/samsung/tassve|https://github.com/broadcomCM/android_device_samsung_tassve.git|ics"
+            "device/samsung/tassve-alberto|https://github.com/Alberto96/android_device_samsung_tassve.git|ics"
+            "device/samsung/tass|https://github.com/psyke83/android_device_samsung_tass.git|cm-11.0"
+            "device/samsung/gio|https://github.com/androidarmv6/android_device_samsung_gio.git|cm-11.0"
+            "device/samsung/gio-old|https://github.com/ItachiSan/android_device_samsung_gio-old.git|master"
+            "device/samsung/cooper|https://github.com/androidarmv6/android_device_samsung_cooper.git|cm-10.2"
+            "device/samsung/cooperve|https://github.com/androidarmv6/android_device_samsung_cooperve.git|cm-11.0"
+            "device/samsung/beni|https://github.com/speedbot/android_device_samsung_beni.git|master"
+            "vendor/samsung/beni|https://github.com/speedbot/android_vendor_samsung_beni.git|master"
+            "device/samsung/totoro|https://github.com/androidarmv6/android_device_samsung_totoro.git|cm-11.0"
+            "kernel/samsung/msm7x27|https://github.com/mirror-androidarmv6/android_kernel_samsung_msm7x27.git|cm-11.0"
+            "vendor/samsung/msm7x27|https://github.com/mirror-androidarmv6/android_vendor_samsung.git|cm-11.0"
+          )
+
+          : > samsung_import_report.txt
+          for entry in "${SAMSUNG_REPOS[@]}"; do
+            IFS='|' read -r dest url branch <<< "$entry"
+            rm -rf "$dest"
+            mkdir -p "$(dirname "$dest")"
+            if git clone --depth=1 --branch "$branch" "$url" "$dest" >/dev/null 2>&1 \
+               || git clone --depth=1 "$url" "$dest" >/dev/null 2>&1; then
+              rm -rf "$dest/.git"
+              echo "OK   | $dest | $url" >> samsung_import_report.txt
+            else
+              rm -rf "$dest"
+              echo "FAIL | $dest | $url" >> samsung_import_report.txt
+            fi
+          done
+
+      - name: Generate 3 core specs, missing extras, and com.dyanogenmod.example
+        run: |
+          set -euo pipefail
           python3 - <<'PY'
           import csv, os
 
-          target = os.environ["TARGET"].strip()
-          count = 0
+          manifest_lines = [
+              '<?xml version="1.0" encoding="UTF-8"?>',
+              '<manifest>',
+              '  <remote name="local" fetch="." />',
+              '  <default revision="dm-4.4" remote="local" />',
+          ]
 
+          count = 0
           with open("devices.csv", newline="", encoding="utf-8") as f:
               for row in csv.DictReader(f):
                   code = (row.get("codename") or "").strip()
                   if not code:
                       continue
-                  if target != "all" and code != target:
-                      continue
-
-                  brand = (row.get("brand") or "generic").strip()
+                  brand = "samsung"
                   model = (row.get("model") or code).strip()
-                  platform = (row.get("platform") or "armv6").strip()
+                  platform = (row.get("platform") or "msm7x27").strip()
 
-                  # 1. الثلاث مواصفات الأساسية للجهاز
                   dev_dir = f"device/{brand}/{code}"
                   ker_dir = f"kernel/{brand}/{platform}"
                   vnd_dir = f"vendor/{brand}/{code}"
@@ -64,113 +175,66 @@ jobs:
                   os.makedirs(f"{vnd_dir}/proprietary", exist_ok=True)
                   os.makedirs(f"{app_dir}/src/com/dyanogenmod/example", exist_ok=True)
 
-                  # device: المواصفات الأساسية + الإضافات الناقصة
-                  with open(f"{dev_dir}/dm_{code}.mk", "w", encoding="utf-8") as out:
-                      out.write(
-                          "PRODUCT_BRAND := Dyanogenmod\n"
-                          "PRODUCT_MANUFACTURER := " + brand + "\n"
-                          f"PRODUCT_NAME := dm_{code}\n"
-                          f"PRODUCT_DEVICE := {code}\n"
-                          f"PRODUCT_MODEL := {model}\n"
-                          "PRODUCT_PACKAGES += DyanoExample\n"
-                          "PRODUCT_COPY_FILES += \\\n"
-                          f"    device/{brand}/{code}/fstab.{code}:root/fstab.{code}\n"
-                      )
-                      if os.path.isfile("vendor/dyano/prebuilt/bootanimation.zip"):
+                  mk_path = f"{dev_dir}/dm_{code}.mk"
+                  if not os.path.exists(mk_path):
+                      with open(mk_path, "w", encoding="utf-8") as out:
                           out.write(
-                              "PRODUCT_COPY_FILES += \\\n"
-                              "    vendor/dyano/prebuilt/bootanimation.zip:system/media/bootanimation.zip\n"
+                              "$(call inherit-product, vendor/dyano/config/common.mk)\n"
+                              "PRODUCT_BRAND := Dyanogenmod\n"
+                              "PRODUCT_MANUFACTURER := samsung\n"
+                              f"PRODUCT_NAME := dm_{code}\n"
+                              f"PRODUCT_DEVICE := {code}\n"
+                              f"PRODUCT_MODEL := {model}\n"
+                              "PRODUCT_PACKAGES += DyanoExample\n"
+                              f"PRODUCT_COPY_FILES += device/{brand}/{code}/fstab.{code}:root/fstab.{code}\n"
                           )
 
-                  with open(f"{dev_dir}/BoardConfig.mk", "w", encoding="utf-8") as out:
-                      out.write(
-                          "TARGET_ARCH := arm\n"
-                          "TARGET_ARCH_VARIANT := armv6-vfp\n"
-                          "TARGET_CPU_ABI := armeabi-v6l\n"
-                          "TARGET_CPU_ABI2 := armeabi\n"
-                          "TARGET_CPU_VARIANT := arm1136j-s\n"
-                          f"TARGET_BOARD_PLATFORM := {platform}\n"
-                      )
+                  board_path = f"{dev_dir}/BoardConfig.mk"
+                  if not os.path.exists(board_path):
+                      with open(board_path, "w", encoding="utf-8") as out:
+                          out.write(
+                              "TARGET_ARCH := arm\n"
+                              "TARGET_ARCH_VARIANT := armv6-vfp\n"
+                              "TARGET_CPU_ABI := armeabi-v6l\n"
+                              "TARGET_CPU_ABI2 := armeabi\n"
+                              "TARGET_CPU_VARIANT := arm1136j-s\n"
+                              f"TARGET_BOARD_PLATFORM := {platform}\n"
+                          )
 
-                  with open(f"{dev_dir}/vendorsetup.sh", "w", encoding="utf-8") as out:
-                      out.write(f"add_lunch_combo dm_{code}-userdebug\n")
+                  extras = {
+                      f"{dev_dir}/AndroidProducts.mk": f"PRODUCT_MAKEFILES := \\\n    $(LOCAL_DIR)/dm_{code}.mk\n",
+                      f"{dev_dir}/vendorsetup.sh": f"add_lunch_combo dm_{code}-userdebug\n",
+                      f"{dev_dir}/init.{code}.rc": f"on boot\n    setprop ro.dyanogenmod.device {code}\n",
+                      f"{dev_dir}/system.prop": f"ro.dyanogenmod.brand=Dyanogenmod\nro.dyanogenmod.app=com.dyanogenmod.example\nro.dyanogenmod.device={code}\n",
+                      f"{dev_dir}/fstab.{code}": "/dev/block/mmcblk0p2 /system ext4 ro wait\n",
+                      f"{ker_dir}/defconfig_dm_armv6": "CONFIG_CPU_V6=y\nCONFIG_VFP=y\n",
+                      f"{vnd_dir}/dm_{code}-vendor.mk": f"# Dyanogenmod vendor entry for {code}\n",
+                      f"{app_dir}/AndroidManifest.xml": '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dyanogenmod.example"><application android:label="Dyanogenmod Example" /></manifest>\n',
+                      f"{app_dir}/Android.mk": "LOCAL_PATH := $(call my-dir)\ninclude $(CLEAR_VARS)\nLOCAL_MODULE := DyanoExample\nLOCAL_PACKAGE_NAME := DyanoExample\nLOCAL_SRC_FILES := $(call all-java-files-under, src)\ninclude $(BUILD_PACKAGE)\n",
+                  }
+                  for path, content in extras.items():
+                      if not os.path.exists(path):
+                          with open(path, "w", encoding="utf-8") as out:
+                              out.write(content)
 
-                  with open(f"{dev_dir}/init.{code}.rc", "w", encoding="utf-8") as out:
-                      out.write(
-                          "on boot\n"
-                          "    setprop ro.dyanogenmod.brand Dyanogenmod\n"
-                          f"    setprop ro.dyanogenmod.device {code}\n"
-                      )
-
-                  with open(f"{dev_dir}/system.prop", "w", encoding="utf-8") as out:
-                      out.write(
-                          "ro.dyanogenmod.brand=Dyanogenmod\n"
-                          "ro.dyanogenmod.app=com.dyanogenmod.example\n"
-                          f"ro.dyanogenmod.device={code}\n"
-                      )
-
-                  with open(f"{dev_dir}/fstab.{code}", "w", encoding="utf-8") as out:
-                      out.write(
-                          "# Minimal DM-4.4 mount table placeholder\n"
-                          "/dev/block/platform/placeholder /system ext4 ro wait\n"
-                          "/dev/block/platform/placeholder /data ext4 nosuid,nodev wait\n"
-                      )
-
-                  # 2. تطبيق أساسي بهوية Dyanogenmod و com.dyanogenmod.example
-                  with open(f"{app_dir}/AndroidManifest.xml", "w", encoding="utf-8") as out:
-                      out.write(
-                          '<?xml version="1.0" encoding="utf-8"?>\n'
-                          '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
-                          '    package="com.dyanogenmod.example">\n'
-                          '    <application android:label="Dyanogenmod Example" />\n'
-                          '</manifest>\n'
-                      )
-
-                  with open(f"{app_dir}/src/com/dyanogenmod/example/MainActivity.java", "w", encoding="utf-8") as out:
-                      out.write(
-                          "package com.dyanogenmod.example;\n\n"
-                          "import android.app.Activity;\n"
-                          "import android.os.Bundle;\n\n"
-                          "public class MainActivity extends Activity {\n"
-                          "    @Override\n"
-                          "    protected void onCreate(Bundle savedInstanceState) {\n"
-                          "        super.onCreate(savedInstanceState);\n"
-                          "    }\n"
-                          "}\n"
-                      )
-
-                  with open(f"{app_dir}/Android.mk", "w", encoding="utf-8") as out:
-                      out.write(
-                          "LOCAL_PATH := $(call my-dir)\n"
-                          "include $(CLEAR_VARS)\n"
-                          "LOCAL_MODULE := DyanoExample\n"
-                          "LOCAL_MODULE_TAGS := optional\n"
-                          "LOCAL_PACKAGE_NAME := DyanoExample\n"
-                          "LOCAL_SRC_FILES := $(call all-java-files-under, src)\n"
-                          "include $(BUILD_PACKAGE)\n"
-                      )
-
-                  # 3. kernel و vendor الحد الأدنى لكل جهاز
-                  with open(f"{ker_dir}/defconfig_dm_armv6", "w", encoding="utf-8") as out:
-                      out.write("CONFIG_CPU_V6=y\nCONFIG_VFP=y\n")
-
-                  with open(f"{vnd_dir}/dm_{code}-vendor.mk", "w", encoding="utf-8") as out:
-                      out.write(f"# Dyanogenmod vendor entry for {code}\n")
-
+                  manifest_lines.append(f'  <project path="{dev_dir}" name="{dev_dir}" />')
+                  manifest_lines.append(f'  <project path="{ker_dir}" name="{ker_dir}" />')
+                  manifest_lines.append(f'  <project path="{vnd_dir}" name="{vnd_dir}" />')
                   count += 1
 
-          print(f"Generated minimal specs + extras + com.dyanogenmod.example for {count} device(s).")
+          manifest_lines.append("</manifest>")
+          with open("local_manifests/samsung_armv6.xml", "w", encoding="utf-8") as out:
+              out.write("\n".join(manifest_lines) + "\n")
+          print(f"Prepared {count} Samsung ARMv6 devices.")
           PY
 
-      - name: Commit and push per-device files
+      - name: Commit and push to dm-4.4 only
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add device kernel vendor/dyano
-          if git diff --cached --quiet; then
-            echo "No changes to commit."
-          else
-            git commit -m "feat(dm-4.4): add per-device 3 specs, extras, and com.dyanogenmod.example"
-            git push
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "feat(dm-4.4): complete Samsung ARMv6 tree, store slot, bootanimation, and example app"
+            git push origin HEAD:dm-4.4
           fi
