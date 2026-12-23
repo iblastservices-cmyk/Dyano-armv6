@@ -1,95 +1,202 @@
-name: Samsung ARMv6 Collection
+name: Initialize Independent DM-4.4 Channel Repo
 
 on:
   workflow_dispatch:
+    inputs:
+      channel_name:
+        description: "Independent channel identifier"
+        required: true
+        default: "dyanogenmod-armv6-channel"
+        type: string
+      force_reset_branch:
+        description: "Recreate dm-4.4 as an orphan independent channel branch (removes prior history)"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: write
 
 jobs:
-  import-samsung:
+  init-channel:
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
     env:
       DM_BRANCH: "dm-4.4"
+      CHANNEL_NAME: ${{ inputs.channel_name }}
+      FORCE_RESET: ${{ inputs.force_reset_branch }}
       GIT_TERMINAL_PROMPT: "0"
 
     steps:
-      - name: Checkout dm-4.4 only
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: dm-4.4
+          fetch-depth: 0
 
-      - name: Clone Samsung ARMv6 repos sequentially into dm-4.4
+      - name: Preserve user assets (store & bootanimation)
         run: |
           set -euo pipefail
-
-          # Format: "TARGET_PATH|GIT_URL|BRANCH"
-          SAMSUNG_REPOS=(
-            # tassve (GT-S5570I)
-            "device/samsung/tassve|https://github.com/broadcomCM/android_device_samsung_tassve.git|ics"
-            "device/samsung/tassve-alberto|https://github.com/Alberto96/android_device_samsung_tassve.git|ics"
-
-            # gio (GT-S5660)
-            "device/samsung/gio-old|https://github.com/ItachiSan/android_device_samsung_gio-old.git|master"
-            "device/samsung/gio-mmb|https://github.com/MoltenMotherBoard/platform_device_samsung_gio.git|master"
-            "device/samsung/gio-maclaw|https://github.com/maclaw/android_device_samsung_gio.git|ics"
-            "vendor/samsung/gio-maclaw|https://github.com/maclaw/proprietary_vendor_samsung_gio.git|ics"
-
-            # cooper (GT-S5830)
-            "device/samsung/cooper|https://github.com/androidarmv6/android_device_samsung_cooper.git|cm-10.2"
-            "device/samsung/cooper-lineage|https://github.com/LineageOS/android_device_samsung_cooper.git|gb-release-7.2"
-
-            # cooperve (GT-S5830i)
-            "device/samsung/cooperve|https://github.com/androidarmv6/android_device_samsung_cooperve.git|cm-11.0"
-            "device/samsung/cooperve-broadcom|https://github.com/broadcomCM/android_device_samsung_cooperve.git|cm-7.2.0"
-            "device/samsung/cooperve-epirex|https://github.com/EpirexDevProjects/android_device_samsung_cooperve.git|cm-10.1"
-
-            # beni (GT-S5670)
-            "device/samsung/beni|https://github.com/speedbot/android_device_samsung_beni.git|master"
-            "vendor/samsung/beni|https://github.com/speedbot/android_vendor_samsung_beni.git|master"
-
-            # totoro (GT-S5360)
-            "device/samsung/totoro|https://github.com/androidarmv6/android_device_samsung_totoro.git|cm-11.0"
-            "device/samsung/totoro-whitexp|https://github.com/Whitexp/android_device_samsung_totoro.git|gingerbread"
-
-            # Common Samsung ARMv6 kernel & vendor
-            "kernel/samsung/msm7x27|https://github.com/mirror-androidarmv6/android_kernel_samsung_msm7x27.git|cm-11.0"
-            "kernel/samsung/msm7x27-thewhisp|https://github.com/TheWhisp/android_kernel_samsung_msm7x27.git|jb"
-            "kernel/samsung/msm7x27-utak3r|https://github.com/utak3r/android_kernel_samsung_msm7x27.git|android-4.2.2"
-            "vendor/samsung/msm7x27|https://github.com/mirror-androidarmv6/android_vendor_samsung.git|cm-11.0"
-            "vendor/samsung/mmb|https://github.com/MoltenMotherBoard/platform_vendor_mmb.git|master"
-          )
-
-          REPORT="samsung_import_report.txt"
-          : > "$REPORT"
-
-          for entry in "${SAMSUNG_REPOS[@]}"; do
-            IFS='|' read -r dest url branch <<< "$entry"
-            rm -rf "$dest"
-            mkdir -p "$(dirname "$dest")"
-
-            if git clone --depth=1 --branch "$branch" "$url" "$dest" 2>/dev/null \
-               || git clone --depth=1 "$url" "$dest"; then
-              rm -rf "$dest/.git"
-              echo "OK   | $dest | $url" | tee -a "$REPORT"
-            else
-              echo "FAIL | $dest | $url" | tee -a "$REPORT"
-            fi
-          done
-
-          mkdir -p assets/store vendor/dyano/prebuilt
+          rm -rf /tmp/dm_channel_assets
+          mkdir -p /tmp/dm_channel_assets/store
+          if git show "${DM_BRANCH}:assets/store" >/dev/null 2>&1; then
+            git checkout "${DM_BRANCH}" -- assets/store 2>/dev/null || true
+          fi
+          if [ -d "assets/store" ]; then
+            cp -a assets/store/. /tmp/dm_channel_assets/store/ 2>/dev/null || true
+          fi
+          if git show "${DM_BRANCH}:assets/bootanimation.zip" >/dev/null 2>&1; then
+            git checkout "${DM_BRANCH}" -- assets/bootanimation.zip 2>/dev/null || true
+          fi
           if [ -f "assets/bootanimation.zip" ]; then
-            cp -f "assets/bootanimation.zip" "vendor/dyano/prebuilt/bootanimation.zip"
+            unzip -tq "assets/bootanimation.zip" >/dev/null
+            cp -f "assets/bootanimation.zip" /tmp/dm_channel_assets/bootanimation.zip
           fi
 
-      - name: Commit and push Samsung files to dm-4.4
+      - name: Prepare dm-4.4 branch (normal or clean orphan)
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "${FORCE_RESET}" = "true" ]; then
+            git checkout --orphan "${DM_BRANCH}"
+            git rm -rf --cached . 2>/dev/null || true
+          else
+            if git show-ref --verify --quiet "refs/remotes/origin/${DM_BRANCH}"; then
+              git checkout -B "${DM_BRANCH}" "origin/${DM_BRANCH}"
+            else
+              git checkout -B "${DM_BRANCH}"
+            fi
+          fi
+
+      - name: Write independent Dyanogenmod channel essentials only
+        run: |
+          set -euo pipefail
+          rm -rf device kernel vendor manifests local_manifests channel
+          mkdir -p \
+            channel \
+            assets/store \
+            vendor/dyano/config \
+            vendor/dyano/prebuilt/store \
+            manifests
+
+          # Restore assets
+          if [ -d "/tmp/dm_channel_assets/store" ]; then
+            cp -a /tmp/dm_channel_assets/store/. assets/store/ 2>/dev/null || true
+          fi
+          if [ -f "/tmp/dm_channel_assets/bootanimation.zip" ]; then
+            cp -f /tmp/dm_channel_assets/bootanimation.zip assets/bootanimation.zip
+            cp -f /tmp/dm_channel_assets/bootanimation.zip vendor/dyano/prebuilt/bootanimation.zip
+          fi
+
+          shopt -s nullglob
+          apks=(assets/store/*.apk)
+          if [ ${#apks[@]} -gt 0 ]; then
+            cp -f "${apks[@]}" vendor/dyano/prebuilt/store/
+          fi
+          shopt -u nullglob
+
+          cat <<'EOF' > assets/store/README.txt
+          Place Dyanogenmod channel store APKs here (e.g. DyanoStore.apk).
+          EOF
+
+          cat <<EOF > channel/channel.json
+          {
+            "channel": "${CHANNEL_NAME}",
+            "series": "dm-4.4",
+            "arch": "armv6",
+            "vendor": "samsung",
+            "package_namespace": "com.dyanogenmod.example",
+            "upstream_rom_clones": false
+          }
+          EOF
+
+          cat <<'EOF' > channel/CHANNEL.md
+          # Dyanogenmod dm-4.4 Independent Channel
+
+          This branch is an independent channel layout for Samsung ARMv6 devices.
+          It does not mirror or clone external ROM trees.
+
+          - Store slot: `assets/store/`
+          - Boot animation slot: `assets/bootanimation.zip`
+          - Core device catalog: `devices.csv`
+          - Channel manifest: `manifests/dm-4.4-channel.xml`
+          EOF
+
+          cat <<'EOF' > devices.csv
+          codename,brand,model,platform,branch
+          tassve,samsung,GT-S5570I,bcm21553,dm-4.4
+          tass,samsung,GT-S5570,msm7x27,dm-4.4
+          gio,samsung,GT-S5660,msm7x27,dm-4.4
+          cooper,samsung,GT-S5830,msm7x27,dm-4.4
+          beni,samsung,GT-S5670,msm7x27,dm-4.4
+          totoro,samsung,GT-S5360,bcm21553,dm-4.4
+          cooperve,samsung,GT-S5830i,bcm21553,dm-4.4
+          EOF
+
+          cat <<'EOF' > vendor/dyano/config/channel.mk
+          DM_CHANNEL_SERIES := dm-4.4
+          DM_CHANNEL_ARCH := armv6
+          DM_CHANNEL_BRAND := Dyanogenmod
+          DM_EXAMPLE_PKG := com.dyanogenmod.example
+
+          PRODUCT_PROPERTY_OVERRIDES += \
+              ro.dyanogenmod.channel=$(DM_CHANNEL_SERIES) \
+              ro.dyanogenmod.arch=$(DM_CHANNEL_ARCH) \
+              ro.dyanogenmod.brand=$(DM_CHANNEL_BRAND)
+          EOF
+
+          python3 - <<'PY'
+          import csv, os
+
+          repo_slug = os.environ.get("GITHUB_REPOSITORY", "owner/repo")
+          owner, repo = (repo_slug.split("/", 1) + ["repo"])[:2]
+
+          lines = [
+              '<?xml version="1.0" encoding="UTF-8"?>',
+              '<manifest>',
+              f'  <remote name="self" fetch="https://github.com/{owner}/" revision="dm-4.4" />',
+              '  <default revision="dm-4.4" remote="self" />',
+              f'  <project path="channel" name="{repo}" />',
+              f'  <project path="vendor/dyano" name="{repo}" />',
+              f'  <project path="assets/store" name="{repo}" />',
+          ]
+
+          with open("devices.csv", newline="", encoding="utf-8") as f:
+              for row in csv.DictReader(f):
+                  code = row["codename"].strip()
+                  plat = row["platform"].strip()
+                  os.makedirs(f"device/samsung/{code}", exist_ok=True)
+                  os.makedirs(f"vendor/samsung/{code}", exist_ok=True)
+                  os.makedirs(f"kernel/samsung/{plat}", exist_ok=True)
+                  with open(f"device/samsung/{code}/channel.mk", "w", encoding="utf-8") as out:
+                      out.write(f"# Independent dm-4.4 channel entry for {code} ({plat})\n")
+                  lines.append(f'  <project path="device/samsung/{code}" name="{repo}" />')
+                  lines.append(f'  <project path="vendor/samsung/{code}" name="{repo}" />')
+
+          lines.append("</manifest>")
+          with open("manifests/dm-4.4-channel.xml", "w", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          PY
+
+          cat <<'EOF' > .gitignore
+          *.pyc
+          __pycache__/
+          out_distro/
+          build_out/
+          EOF
+
+      - name: Commit and push dm-4.4 channel
+        run: |
+          set -euo pipefail
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "feat(dm-4.4): import Samsung ARMv6 device, kernel, and vendor repos"
-            git push origin HEAD:dm-4.4
+            git commit -m "chore(dm-4.4): initialize independent Dyanogenmod channel essentials"
+            if [ "${FORCE_RESET}" = "true" ]; then
+              git push --force origin "HEAD:${DM_BRANCH}"
+            else
+              git push origin "HEAD:${DM_BRANCH}"
+            fi
           fi
