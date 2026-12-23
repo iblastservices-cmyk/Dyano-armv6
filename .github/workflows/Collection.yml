@@ -1,0 +1,176 @@
+name: Per-Device DM-4.4 Specs & Core Extras
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Device codename from devices.csv or 'all'"
+        required: true
+        default: "all"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-22.04
+    env:
+      TARGET: ${{ inputs.target }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate 3 core specs, missing extras, and Dyanogenmod app stub per device
+        run: |
+          set -euo pipefail
+          test -f devices.csv
+
+          mkdir -p vendor/dyano/prebuilt
+
+          # Attach verified bootanimation if present
+          if [ -f "assets/bootanimation.zip" ]; then
+            unzip -tq "assets/bootanimation.zip" >/dev/null
+            cp -f "assets/bootanimation.zip" "vendor/dyano/prebuilt/bootanimation.zip"
+          fi
+
+          python3 - <<'PY'
+          import csv, os
+
+          target = os.environ["TARGET"].strip()
+          count = 0
+
+          with open("devices.csv", newline="", encoding="utf-8") as f:
+              for row in csv.DictReader(f):
+                  code = (row.get("codename") or "").strip()
+                  if not code:
+                      continue
+                  if target != "all" and code != target:
+                      continue
+
+                  brand = (row.get("brand") or "generic").strip()
+                  model = (row.get("model") or code).strip()
+                  platform = (row.get("platform") or "armv6").strip()
+
+                  # 1. الثلاث مواصفات الأساسية للجهاز
+                  dev_dir = f"device/{brand}/{code}"
+                  ker_dir = f"kernel/{brand}/{platform}"
+                  vnd_dir = f"vendor/{brand}/{code}"
+                  app_dir = f"{dev_dir}/apps/DyanoExample"
+
+                  os.makedirs(dev_dir, exist_ok=True)
+                  os.makedirs(ker_dir, exist_ok=True)
+                  os.makedirs(f"{vnd_dir}/proprietary", exist_ok=True)
+                  os.makedirs(f"{app_dir}/src/com/dyanogenmod/example", exist_ok=True)
+
+                  # device: المواصفات الأساسية + الإضافات الناقصة
+                  with open(f"{dev_dir}/dm_{code}.mk", "w", encoding="utf-8") as out:
+                      out.write(
+                          "PRODUCT_BRAND := Dyanogenmod\n"
+                          "PRODUCT_MANUFACTURER := " + brand + "\n"
+                          f"PRODUCT_NAME := dm_{code}\n"
+                          f"PRODUCT_DEVICE := {code}\n"
+                          f"PRODUCT_MODEL := {model}\n"
+                          "PRODUCT_PACKAGES += DyanoExample\n"
+                          "PRODUCT_COPY_FILES += \\\n"
+                          f"    device/{brand}/{code}/fstab.{code}:root/fstab.{code}\n"
+                      )
+                      if os.path.isfile("vendor/dyano/prebuilt/bootanimation.zip"):
+                          out.write(
+                              "PRODUCT_COPY_FILES += \\\n"
+                              "    vendor/dyano/prebuilt/bootanimation.zip:system/media/bootanimation.zip\n"
+                          )
+
+                  with open(f"{dev_dir}/BoardConfig.mk", "w", encoding="utf-8") as out:
+                      out.write(
+                          "TARGET_ARCH := arm\n"
+                          "TARGET_ARCH_VARIANT := armv6-vfp\n"
+                          "TARGET_CPU_ABI := armeabi-v6l\n"
+                          "TARGET_CPU_ABI2 := armeabi\n"
+                          "TARGET_CPU_VARIANT := arm1136j-s\n"
+                          f"TARGET_BOARD_PLATFORM := {platform}\n"
+                      )
+
+                  with open(f"{dev_dir}/vendorsetup.sh", "w", encoding="utf-8") as out:
+                      out.write(f"add_lunch_combo dm_{code}-userdebug\n")
+
+                  with open(f"{dev_dir}/init.{code}.rc", "w", encoding="utf-8") as out:
+                      out.write(
+                          "on boot\n"
+                          "    setprop ro.dyanogenmod.brand Dyanogenmod\n"
+                          f"    setprop ro.dyanogenmod.device {code}\n"
+                      )
+
+                  with open(f"{dev_dir}/system.prop", "w", encoding="utf-8") as out:
+                      out.write(
+                          "ro.dyanogenmod.brand=Dyanogenmod\n"
+                          "ro.dyanogenmod.app=com.dyanogenmod.example\n"
+                          f"ro.dyanogenmod.device={code}\n"
+                      )
+
+                  with open(f"{dev_dir}/fstab.{code}", "w", encoding="utf-8") as out:
+                      out.write(
+                          "# Minimal DM-4.4 mount table placeholder\n"
+                          "/dev/block/platform/placeholder /system ext4 ro wait\n"
+                          "/dev/block/platform/placeholder /data ext4 nosuid,nodev wait\n"
+                      )
+
+                  # 2. تطبيق أساسي بهوية Dyanogenmod و com.dyanogenmod.example
+                  with open(f"{app_dir}/AndroidManifest.xml", "w", encoding="utf-8") as out:
+                      out.write(
+                          '<?xml version="1.0" encoding="utf-8"?>\n'
+                          '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                          '    package="com.dyanogenmod.example">\n'
+                          '    <application android:label="Dyanogenmod Example" />\n'
+                          '</manifest>\n'
+                      )
+
+                  with open(f"{app_dir}/src/com/dyanogenmod/example/MainActivity.java", "w", encoding="utf-8") as out:
+                      out.write(
+                          "package com.dyanogenmod.example;\n\n"
+                          "import android.app.Activity;\n"
+                          "import android.os.Bundle;\n\n"
+                          "public class MainActivity extends Activity {\n"
+                          "    @Override\n"
+                          "    protected void onCreate(Bundle savedInstanceState) {\n"
+                          "        super.onCreate(savedInstanceState);\n"
+                          "    }\n"
+                          "}\n"
+                      )
+
+                  with open(f"{app_dir}/Android.mk", "w", encoding="utf-8") as out:
+                      out.write(
+                          "LOCAL_PATH := $(call my-dir)\n"
+                          "include $(CLEAR_VARS)\n"
+                          "LOCAL_MODULE := DyanoExample\n"
+                          "LOCAL_MODULE_TAGS := optional\n"
+                          "LOCAL_PACKAGE_NAME := DyanoExample\n"
+                          "LOCAL_SRC_FILES := $(call all-java-files-under, src)\n"
+                          "include $(BUILD_PACKAGE)\n"
+                      )
+
+                  # 3. kernel و vendor الحد الأدنى لكل جهاز
+                  with open(f"{ker_dir}/defconfig_dm_armv6", "w", encoding="utf-8") as out:
+                      out.write("CONFIG_CPU_V6=y\nCONFIG_VFP=y\n")
+
+                  with open(f"{vnd_dir}/dm_{code}-vendor.mk", "w", encoding="utf-8") as out:
+                      out.write(f"# Dyanogenmod vendor entry for {code}\n")
+
+                  count += 1
+
+          print(f"Generated minimal specs + extras + com.dyanogenmod.example for {count} device(s).")
+          PY
+
+      - name: Commit and push per-device files
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add device kernel vendor/dyano
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "feat(dm-4.4): add per-device 3 specs, extras, and com.dyanogenmod.example"
+            git push
+          fi
