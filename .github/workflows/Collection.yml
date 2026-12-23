@@ -1,202 +1,306 @@
-name: Initialize Independent DM-4.4 Channel Repo
+name: DM-4.4 Complete Rebrand & Full System Definitions
 
 on:
   workflow_dispatch:
     inputs:
-      channel_name:
-        description: "Independent channel identifier"
+      target_branch:
+        description: "Branch to update"
         required: true
-        default: "dyanogenmod-armv6-channel"
+        default: "dm-4.4"
         type: string
-      force_reset_branch:
-        description: "Recreate dm-4.4 as an orphan independent channel branch (removes prior history)"
+      enable_github_clones:
+        description: "Clone repos listed in distro_sdk/manifests/github_sources.csv (if any)"
         required: true
         default: "false"
         type: choice
         options:
           - "false"
           - "true"
+      push_changes:
+        description: "Commit and push changes to branch"
+        required: true
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
 
 permissions:
   contents: write
 
 jobs:
-  init-channel:
+  complete-dm44-tree:
     runs-on: ubuntu-22.04
     env:
-      DM_BRANCH: "dm-4.4"
-      CHANNEL_NAME: ${{ inputs.channel_name }}
-      FORCE_RESET: ${{ inputs.force_reset_branch }}
+      TARGET_BRANCH: ${{ inputs.target_branch }}
+      ENABLE_CLONES: ${{ inputs.enable_github_clones }}
+      PUSH_CHANGES: ${{ inputs.push_changes }}
       GIT_TERMINAL_PROMPT: "0"
 
     steps:
-      - name: Checkout repository
+      - name: Checkout dm-4.4
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 1
 
-      - name: Preserve user assets (store & bootanimation)
+      - name: Preserve assets (bootanimation & store)
         run: |
           set -euo pipefail
-          rm -rf /tmp/dm_channel_assets
-          mkdir -p /tmp/dm_channel_assets/store
-          if git show "${DM_BRANCH}:assets/store" >/dev/null 2>&1; then
-            git checkout "${DM_BRANCH}" -- assets/store 2>/dev/null || true
-          fi
+          rm -rf /tmp/dm_bak
+          mkdir -p /tmp/dm_bak/store
           if [ -d "assets/store" ]; then
-            cp -a assets/store/. /tmp/dm_channel_assets/store/ 2>/dev/null || true
-          fi
-          if git show "${DM_BRANCH}:assets/bootanimation.zip" >/dev/null 2>&1; then
-            git checkout "${DM_BRANCH}" -- assets/bootanimation.zip 2>/dev/null || true
+            cp -a assets/store/. /tmp/dm_bak/store/ 2>/dev/null || true
           fi
           if [ -f "assets/bootanimation.zip" ]; then
             unzip -tq "assets/bootanimation.zip" >/dev/null
-            cp -f "assets/bootanimation.zip" /tmp/dm_channel_assets/bootanimation.zip
+            cp -f "assets/bootanimation.zip" /tmp/dm_bak/bootanimation.zip
           fi
 
-      - name: Prepare dm-4.4 branch (normal or clean orphan)
+      - name: Build complete directory tree (system_apps, apps, vendor, kernel, etc, bin, lib, overlay, sepolicy, firmware, recovery)
+        run: |
+          set -euo pipefail
+          rm -rf distro_sdk/apps/DyanoStore
+
+          mkdir -p \
+            assets/store \
+            distro_sdk/manifests \
+            distro_sdk/definitions/system_apps \
+            distro_sdk/definitions/user_apps \
+            distro_sdk/definitions/vendor \
+            distro_sdk/definitions/kernel \
+            distro_sdk/definitions/etc \
+            distro_sdk/definitions/bin \
+            distro_sdk/definitions/lib \
+            distro_sdk/definitions/overlay \
+            distro_sdk/definitions/sepolicy \
+            distro_sdk/definitions/firmware \
+            distro_sdk/definitions/recovery \
+            vendor/dyano/system_ui \
+            vendor/dyano/etc/permissions \
+            vendor/dyano/etc/init \
+            vendor/dyano/bin \
+            vendor/dyano/lib \
+            vendor/dyano/overlay \
+            vendor/dyano/firmware \
+            vendor/dyano/recovery \
+            kernel/samsung/bcm21553 \
+            kernel/samsung/msm7x27 \
+            vendor/samsung/msm7x27
+
+          if [ -d "/tmp/dm_bak/store" ]; then
+            cp -a /tmp/dm_bak/store/. assets/store/ 2>/dev/null || true
+          fi
+          if [ -f "/tmp/dm_bak/bootanimation.zip" ]; then
+            cp -f /tmp/dm_bak/bootanimation.zip assets/bootanimation.zip
+          fi
+
+          # Editable GitHub sources CSV (empty by default so no external clones run unless populated)
+          cat <<'EOF' > distro_sdk/manifests/github_sources.csv
+          # category,target_dir,github_repo_slug,ref
+          # Example (only add verified repos you want):
+          # kernel,kernel/samsung/msm7x27,owner/repo,branch
+          EOF
+
+      - name: Rebrand any non-com.dyanogenmod.* package/manifest/UI references
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, json
+
+          roots = ["distro_sdk", "vendor/dyano", "device/samsung", "manifests", "local_manifests"]
+          exts = {".xml", ".mk", ".prop", ".json", ".md", ".txt", ".java", ".sh"}
+          log = []
+
+          patterns = [
+              (re.compile(r'\bcom\.android\.systemui\b'), "com.dyanogenmod.systemui"),
+              (re.compile(r'\bcom\.android\.settings\b'), "com.dyanogenmod.settings"),
+              (re.compile(r'\bcom\.android\.launcher3?\b'), "com.dyanogenmod.launcher"),
+              (re.compile(r'\bcom\.android\.documentsui\b'), "com.dyanogenmod.files"),
+              (re.compile(r'\bcom\.android\.gallery3d\b'), "com.dyanogenmod.gallery"),
+              (re.compile(r'\bcom\.android\.music\b'), "com.dyanogenmod.music"),
+              (re.compile(r'\bcom\.android\.camera2?\b'), "com.dyanogenmod.camera"),
+              (re.compile(r'\bcom\.android\.browser\b'), "com.dyanogenmod.browser"),
+              (re.compile(r'\bcom\.android\.deskclock\b'), "com.dyanogenmod.clock"),
+              (re.compile(r'\bcom\.android\.calculator2?\b'), "com.dyanogenmod.calculator"),
+              (re.compile(r'\bcom\.android\.terminal\b'), "com.dyanogenmod.terminal"),
+              (re.compile(r'\borg\.cyanogenmod\.[a-zA-Z0-9._-]+\b'), "com.dyanogenmod.sys"),
+              (re.compile(r'\borg\.lineageos\.[a-zA-Z0-9._-]+\b'), "com.dyanogenmod.sys"),
+          ]
+
+          for r in roots:
+              if not os.path.exists(r):
+                  continue
+              for dirpath, _, filenames in os.walk(r):
+                  for fn in filenames:
+                      if os.path.splitext(fn)[1].lower() not in exts:
+                          continue
+                      p = os.path.join(dirpath, fn)
+                      try:
+                          with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                              orig = f.read()
+                      except Exception:
+                          continue
+                      updated = orig
+                      hits = 0
+                      for rx, repl in patterns:
+                          updated, n = rx.subn(repl, updated)
+                          hits += n
+                      if hits > 0 and updated != orig:
+                          with open(p, "w", encoding="utf-8") as f:
+                              f.write(updated)
+                          log.append({"file": p, "replacements": hits})
+
+          os.makedirs("distro_sdk/definitions", exist_ok=True)
+          with open("distro_sdk/definitions/rebrand_report.json", "w", encoding="utf-8") as f:
+              json.dump({"namespace": "com.dyanogenmod.*", "changed": log}, f, indent=2)
+          print(f"Rebranded {len(log)} files.")
+          PY
+
+      - name: Write full definitions (system_apps, user_apps, vendor, kernel, etc, bin, lib, overlay, sepolicy, firmware, recovery)
+        run: |
+          set -euo pipefail
+
+          # 1. System Apps & SystemUI definitions
+          cat <<'EOF' > distro_sdk/definitions/system_apps/system_apps.mk
+          DM_SYSTEM_UI_PKG := com.dyanogenmod.systemui
+          DM_PRIV_APPS := \
+              DyanoSystemUI \
+              DyanoSettings \
+              DyanoPackageInstaller \
+              DyanoTelephony
+
+          DM_SYSTEM_APPS := \
+              DyanoFrameworkRes \
+              DyanoLauncher \
+              DyanoFiles \
+              DyanoUpdater \
+              DyanoGallery \
+              DyanoMusic \
+              DyanoCamera \
+              DyanoBrowser \
+              DyanoNotes \
+              DyanoCalculator \
+              DyanoTerminal
+
+          PRODUCT_PACKAGES += $(DM_PRIV_APPS) $(DM_SYSTEM_APPS)
+          EOF
+
+          cat <<'EOF' > vendor/dyano/system_ui/systemui.prop
+          persist.sys.dyano.ui.pkg=com.dyanogenmod.systemui
+          persist.sys.dyano.qs.style=samsung_like
+          persist.sys.dyano.statusbar.icons=com.dyanogenmod.systemui
+          ro.dyanogenmod.brand=Dyanogenmod
+          EOF
+
+          # 2. User apps definitions (excluding store per request)
+          cat <<'EOF' > distro_sdk/definitions/user_apps/user_apps.mk
+          DM_USER_APPS_PKGS := \
+              com.dyanogenmod.launcher \
+              com.dyanogenmod.files \
+              com.dyanogenmod.updater \
+              com.dyanogenmod.settings \
+              com.dyanogenmod.gallery \
+              com.dyanogenmod.music \
+              com.dyanogenmod.camera \
+              com.dyanogenmod.browser \
+              com.dyanogenmod.notes \
+              com.dyanogenmod.calculator \
+              com.dyanogenmod.terminal
+          EOF
+
+          # 3. Vendor definitions
+          cat <<'EOF' > distro_sdk/definitions/vendor/vendor_defs.mk
+          DM_VENDOR_PLATFORMS := bcm21553 msm7x27
+          DM_VENDOR_DEVICES := tassve tass gio cooper beni totoro cooperve
+          DM_VENDOR_BLOBS_DIRS := \
+              vendor/samsung/msm7x27/proprietary \
+              vendor/dyano/proprietary
+          EOF
+
+          # 4. Kernel definitions
+          cat <<'EOF' > distro_sdk/definitions/kernel/kernel_defs.mk
+          DM_KERNEL_ARCH := arm
+          DM_KERNEL_ABI_FLAGS := -march=armv6 -mfpu=vfp -mfloat-abi=softfp
+          DM_KERNEL_BCM21553_DEFCONFIG := bcm21553_defconfig
+          DM_KERNEL_MSM7X27_DEFCONFIG := msm7x27_defconfig
+          EOF
+
+          # 5. etc/ definitions
+          cat <<'EOF' > distro_sdk/definitions/etc/etc_defs.mk
+          DM_ETC_FILES := \
+              vendor/dyano/etc/init/init.dyano.rc:system/etc/init/init.dyano.rc \
+              vendor/dyano/etc/permissions/privapp-permissions-dyano.xml:system/etc/permissions/privapp-permissions-dyano.xml
+          PRODUCT_COPY_FILES += $(DM_ETC_FILES)
+          EOF
+
+          cat <<'EOF' > vendor/dyano/etc/init/init.dyano.rc
+          on boot
+              setprop ro.dyanogenmod.series dm-4.4
+              setprop ro.dyanogenmod.ui com.dyanogenmod.systemui
+          EOF
+
+          cat <<'EOF' > vendor/dyano/etc/permissions/privapp-permissions-dyano.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <permissions>
+              <privapp-permissions package="com.dyanogenmod.systemui">
+                  <permission name="android.permission.STATUS_BAR" />
+              </privapp-permissions>
+          </permissions>
+          EOF
+
+          # 6. bin, lib, overlay, sepolicy, firmware, recovery definitions
+          cat <<'EOF' > distro_sdk/definitions/bin/bin_defs.mk
+          DM_BIN_TARGETS := dyano_diag dyano_mount_check
+          EOF
+
+          cat <<'EOF' > distro_sdk/definitions/lib/lib_defs.mk
+          DM_LIB_TARGETS := libdyano_hw_compat
+          EOF
+
+          cat <<'EOF' > distro_sdk/definitions/overlay/overlay_defs.mk
+          DM_OVERLAY_DIRS := vendor/dyano/overlay/frameworks-res vendor/dyano/overlay/systemui
+          EOF
+
+          cat <<'EOF' > distro_sdk/definitions/sepolicy/sepolicy_defs.mk
+          BOARD_SEPOLICY_DIRS += vendor/dyano/sepolicy
+          EOF
+
+          cat <<'EOF' > distro_sdk/definitions/firmware/firmware_defs.mk
+          DM_FIRMWARE_DIRS := vendor/dyano/firmware/bcm21553 vendor/dyano/firmware/msm7x27
+          EOF
+
+          cat <<'EOF' > distro_sdk/definitions/recovery/recovery_defs.mk
+          DM_RECOVERY_VARIANT := dyano_recovery_armv6
+          EOF
+
+      - name: Optional GitHub clones from github_sources.csv
+        if: ${{ env.ENABLE_CLONES == 'true' }}
+        run: |
+          set -euo pipefail
+          while IFS=',' read -r cat_name dest_dir repo_slug ref; do
+            [[ -z "${cat_name// }" || "${cat_name#\#}" != "$cat_name" ]] && continue
+            mkdir -p "$dest_dir"
+            tmpd="/tmp/gh_clone_$$"
+            rm -rf "$tmpd"
+            if git clone --depth 1 ${ref:+-b "$ref"} "https://github.com/${repo_slug}.git" "$tmpd" >/dev/null 2>&1; then
+              rm -rf "$tmpd/.git"
+              cp -a "$tmpd/." "$dest_dir/"
+              echo "[OK] $cat_name -> $repo_slug ($dest_dir)"
+            else
+              echo "[SKIP/FAIL] $cat_name -> $repo_slug ($dest_dir)"
+            fi
+            rm -rf "$tmpd"
+          done < distro_sdk/manifests/github_sources.csv
+
+      - name: Commit and push
+        if: ${{ env.PUSH_CHANGES == 'true' }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if [ "${FORCE_RESET}" = "true" ]; then
-            git checkout --orphan "${DM_BRANCH}"
-            git rm -rf --cached . 2>/dev/null || true
-          else
-            if git show-ref --verify --quiet "refs/remotes/origin/${DM_BRANCH}"; then
-              git checkout -B "${DM_BRANCH}" "origin/${DM_BRANCH}"
-            else
-              git checkout -B "${DM_BRANCH}"
-            fi
-          fi
-
-      - name: Write independent Dyanogenmod channel essentials only
-        run: |
-          set -euo pipefail
-          rm -rf device kernel vendor manifests local_manifests channel
-          mkdir -p \
-            channel \
-            assets/store \
-            vendor/dyano/config \
-            vendor/dyano/prebuilt/store \
-            manifests
-
-          # Restore assets
-          if [ -d "/tmp/dm_channel_assets/store" ]; then
-            cp -a /tmp/dm_channel_assets/store/. assets/store/ 2>/dev/null || true
-          fi
-          if [ -f "/tmp/dm_channel_assets/bootanimation.zip" ]; then
-            cp -f /tmp/dm_channel_assets/bootanimation.zip assets/bootanimation.zip
-            cp -f /tmp/dm_channel_assets/bootanimation.zip vendor/dyano/prebuilt/bootanimation.zip
-          fi
-
-          shopt -s nullglob
-          apks=(assets/store/*.apk)
-          if [ ${#apks[@]} -gt 0 ]; then
-            cp -f "${apks[@]}" vendor/dyano/prebuilt/store/
-          fi
-          shopt -u nullglob
-
-          cat <<'EOF' > assets/store/README.txt
-          Place Dyanogenmod channel store APKs here (e.g. DyanoStore.apk).
-          EOF
-
-          cat <<EOF > channel/channel.json
-          {
-            "channel": "${CHANNEL_NAME}",
-            "series": "dm-4.4",
-            "arch": "armv6",
-            "vendor": "samsung",
-            "package_namespace": "com.dyanogenmod.example",
-            "upstream_rom_clones": false
-          }
-          EOF
-
-          cat <<'EOF' > channel/CHANNEL.md
-          # Dyanogenmod dm-4.4 Independent Channel
-
-          This branch is an independent channel layout for Samsung ARMv6 devices.
-          It does not mirror or clone external ROM trees.
-
-          - Store slot: `assets/store/`
-          - Boot animation slot: `assets/bootanimation.zip`
-          - Core device catalog: `devices.csv`
-          - Channel manifest: `manifests/dm-4.4-channel.xml`
-          EOF
-
-          cat <<'EOF' > devices.csv
-          codename,brand,model,platform,branch
-          tassve,samsung,GT-S5570I,bcm21553,dm-4.4
-          tass,samsung,GT-S5570,msm7x27,dm-4.4
-          gio,samsung,GT-S5660,msm7x27,dm-4.4
-          cooper,samsung,GT-S5830,msm7x27,dm-4.4
-          beni,samsung,GT-S5670,msm7x27,dm-4.4
-          totoro,samsung,GT-S5360,bcm21553,dm-4.4
-          cooperve,samsung,GT-S5830i,bcm21553,dm-4.4
-          EOF
-
-          cat <<'EOF' > vendor/dyano/config/channel.mk
-          DM_CHANNEL_SERIES := dm-4.4
-          DM_CHANNEL_ARCH := armv6
-          DM_CHANNEL_BRAND := Dyanogenmod
-          DM_EXAMPLE_PKG := com.dyanogenmod.example
-
-          PRODUCT_PROPERTY_OVERRIDES += \
-              ro.dyanogenmod.channel=$(DM_CHANNEL_SERIES) \
-              ro.dyanogenmod.arch=$(DM_CHANNEL_ARCH) \
-              ro.dyanogenmod.brand=$(DM_CHANNEL_BRAND)
-          EOF
-
-          python3 - <<'PY'
-          import csv, os
-
-          repo_slug = os.environ.get("GITHUB_REPOSITORY", "owner/repo")
-          owner, repo = (repo_slug.split("/", 1) + ["repo"])[:2]
-
-          lines = [
-              '<?xml version="1.0" encoding="UTF-8"?>',
-              '<manifest>',
-              f'  <remote name="self" fetch="https://github.com/{owner}/" revision="dm-4.4" />',
-              '  <default revision="dm-4.4" remote="self" />',
-              f'  <project path="channel" name="{repo}" />',
-              f'  <project path="vendor/dyano" name="{repo}" />',
-              f'  <project path="assets/store" name="{repo}" />',
-          ]
-
-          with open("devices.csv", newline="", encoding="utf-8") as f:
-              for row in csv.DictReader(f):
-                  code = row["codename"].strip()
-                  plat = row["platform"].strip()
-                  os.makedirs(f"device/samsung/{code}", exist_ok=True)
-                  os.makedirs(f"vendor/samsung/{code}", exist_ok=True)
-                  os.makedirs(f"kernel/samsung/{plat}", exist_ok=True)
-                  with open(f"device/samsung/{code}/channel.mk", "w", encoding="utf-8") as out:
-                      out.write(f"# Independent dm-4.4 channel entry for {code} ({plat})\n")
-                  lines.append(f'  <project path="device/samsung/{code}" name="{repo}" />')
-                  lines.append(f'  <project path="vendor/samsung/{code}" name="{repo}" />')
-
-          lines.append("</manifest>")
-          with open("manifests/dm-4.4-channel.xml", "w", encoding="utf-8") as out:
-              out.write("\n".join(lines) + "\n")
-          PY
-
-          cat <<'EOF' > .gitignore
-          *.pyc
-          __pycache__/
-          out_distro/
-          build_out/
-          EOF
-
-      - name: Commit and push dm-4.4 channel
-        run: |
-          set -euo pipefail
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "chore(dm-4.4): initialize independent Dyanogenmod channel essentials"
-            if [ "${FORCE_RESET}" = "true" ]; then
-              git push --force origin "HEAD:${DM_BRANCH}"
-            else
-              git push origin "HEAD:${DM_BRANCH}"
-            fi
+            git commit -m "feat(dm-4.4): rebrand non-dyanogenmod refs and add full system/hw definitions"
+            git push origin "HEAD:${TARGET_BRANCH}"
           fi
