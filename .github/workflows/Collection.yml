@@ -1,4 +1,4 @@
-name: DM-4.4 Full 11 Apps (Unique Code + CM-Style UI + API 19)
+name: DM-4.4 Organize Repo, Build & Sign All Apps (API 19)
 
 on:
   workflow_dispatch:
@@ -8,29 +8,29 @@ on:
         required: true
         default: "dm-4.4"
         type: string
-      push_apks:
-        description: "Copy signed APKs to vendor/dyano/app and push"
+      push_changes:
+        description: "Commit and push organized tree & signed APKs"
         required: true
-        default: "false"
+        default: "true"
         type: choice
         options:
-          - "false"
           - "true"
+          - "false"
 
 permissions:
   contents: write
 
 jobs:
-  build-all-11-apps:
+  organize-build-sign:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
       TARGET_BRANCH: ${{ inputs.target_branch }}
-      PUSH_APKS: ${{ inputs.push_apks }}
+      PUSH_CHANGES: ${{ inputs.push_changes }}
       ANDROID_HOME: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout branch
+      - name: Checkout target branch
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_branch }}
@@ -50,11 +50,25 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
             "platform-tools" "build-tools;28.0.3" "platforms;android-28" >/dev/null
 
-      - name: Generate 11 apps with dedicated Java, XML layouts, CM-style theme & API-19 safety
+      - name: Generate full apps source in distro_sdk/apps (safe package names, rich Settings)
         run: |
           set -euo pipefail
-          rm -rf build_apps_src
-          mkdir -p build_apps_src
+          mkdir -p distro_sdk/apps distro_sdk/definitions vendor/dyano/app assets/store
+
+          cat <<'EOF' > vendor/dyano/build.prop
+          ro.build.id=KOT49H
+          ro.build.display.id=Dyanogenmod-4.4-ARMv6
+          ro.build.version.release=4.4.4
+          ro.build.version.sdk=19
+          ro.product.brand=Dyanogenmod
+          ro.product.manufacturer=Dyanogenmod-ARMv6
+          ro.product.cpu.abi=armeabi-v6l
+          ro.product.cpu.abi2=armeabi
+          persist.sys.dalvik.vm.lib=libdvm.so
+          dalvik.vm.heapsize=128m
+          wifi.supplicant_scan_interval=180
+          debug.sf.hw=1
+          EOF
 
           python3 - <<'PY'
           import os
@@ -63,33 +77,25 @@ jobs:
           <resources>
               <color name="cm_bg">#0D1117</color>
               <color name="cm_card">#161B22</color>
-              <color name="cm_accent">#1677FF</color>
-              <color name="cm_accent_alt">#00B8D9</color>
+              <color name="cm_accent">#00B8D9</color>
               <color name="cm_text">#E6EDF3</color>
-              <color name="cm_muted">#8B949E</color>
-
               <style name="Theme.DyanoCM" parent="@android:style/Theme.Holo">
                   <item name="android:windowBackground">@color/cm_bg</item>
                   <item name="android:colorBackground">@color/cm_bg</item>
                   <item name="android:textColor">@color/cm_text</item>
                   <item name="android:actionBarStyle">@style/DyanoActionBar</item>
               </style>
-
               <style name="DyanoActionBar" parent="@android:style/Widget.Holo.ActionBar">
                   <item name="android:background">@color/cm_card</item>
-                  <item name="android:titleTextStyle">@style/DyanoActionBarTitle</item>
-              </style>
-
-              <style name="DyanoActionBarTitle" parent="@android:style/TextAppearance.Holo.Widget.ActionBar.Title">
-                  <item name="android:textColor">@color/cm_accent_alt</item>
               </style>
           </resources>
           '''
 
           APPS = [
               {
-                  "slug": "systemui",
-                  "label": "Dyano CM StatusUI",
+                  "slug": "statusui",
+                  "module": "DyanoStatusUI",
+                  "label": "Dyano StatusUI",
                   "perms": [
                       "android.permission.ACCESS_WIFI_STATE",
                       "android.permission.CHANGE_WIFI_STATE",
@@ -97,7 +103,7 @@ jobs:
                       "android.permission.BLUETOOTH_ADMIN",
                   ],
                   "is_home": False,
-                  "layout_name": "activity_systemui.xml",
+                  "layout_name": "activity_statusui.xml",
                   "layout": '''<?xml version="1.0" encoding="utf-8"?>
                   <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
                       android:layout_width="match_parent" android:layout_height="match_parent"
@@ -120,7 +126,7 @@ jobs:
                               android:layout_weight="1" android:text="Settings" />
                       </LinearLayout>
                       <TextView android:id="@+id/cm_status_log" android:layout_width="match_parent" android:layout_height="wrap_content"
-                          android:padding="14dp" android:textColor="#8B949E" android:text="CyanogenMod-style StatusUI ready" />
+                          android:padding="14dp" android:textColor="#8B949E" android:text="Independent StatusUI (does not overwrite system SystemUI)" />
                   </LinearLayout>''',
                   "java": '''
                   import android.app.Activity;
@@ -152,11 +158,10 @@ jobs:
                       };
                       @Override protected void onCreate(Bundle b) {
                           super.onCreate(b);
-                          setContentView(R.layout.activity_systemui);
+                          setContentView(R.layout.activity_statusui);
                           clockTv = (TextView) findViewById(R.id.cm_clock);
                           batTv = (TextView) findViewById(R.id.cm_bat);
                           logTv = (TextView) findViewById(R.id.cm_status_log);
-
                           ((Button) findViewById(R.id.btn_wifi)).setOnClickListener(new View.OnClickListener() {
                               @Override public void onClick(View v) {
                                   try {
@@ -197,8 +202,137 @@ jobs:
                   }'''
               },
               {
+                  "slug": "settings",
+                  "module": "DyanoSettings",
+                  "label": "Dyano Settings",
+                  "perms": [
+                      "android.permission.ACCESS_WIFI_STATE",
+                      "android.permission.CHANGE_WIFI_STATE",
+                      "android.permission.BLUETOOTH",
+                      "android.permission.BLUETOOTH_ADMIN",
+                  ],
+                  "is_home": False,
+                  "layout_name": "activity_settings.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent"
+                      android:orientation="vertical" android:padding="10dp">
+                      <TextView android:id="@+id/sys_info_tv" android:layout_width="match_parent"
+                          android:layout_height="wrap_content" android:padding="10dp"
+                          android:background="#161B22" android:textColor="#00E5FF" android:textSize="13sp" />
+                      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:orientation="horizontal" android:paddingTop="8dp" android:paddingBottom="8dp">
+                          <Button android:id="@+id/set_wifi" android:layout_width="0dp" android:layout_height="42dp"
+                              android:layout_weight="1" android:text="Toggle Wi-Fi" />
+                          <Button android:id="@+id/set_bt" android:layout_width="0dp" android:layout_height="42dp"
+                              android:layout_weight="1" android:text="Toggle BT" />
+                      </LinearLayout>
+                      <ListView android:id="@+id/sec_list" android:layout_width="match_parent"
+                          android:layout_height="match_parent" />
+                  </LinearLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.app.ActivityManager;
+                  import android.bluetooth.BluetoothAdapter;
+                  import android.content.Context;
+                  import android.content.Intent;
+                  import android.content.IntentFilter;
+                  import android.net.wifi.WifiManager;
+                  import android.os.BatteryManager;
+                  import android.os.Build;
+                  import android.os.Bundle;
+                  import android.provider.Settings;
+                  import android.view.View;
+                  import android.widget.AdapterView;
+                  import android.widget.ArrayAdapter;
+                  import android.widget.Button;
+                  import android.widget.ListView;
+                  import android.widget.TextView;
+                  import android.widget.Toast;
+
+                  public class MainActivity extends Activity {
+                      private static final String[] TITLES = {
+                          "Wi-Fi Settings",
+                          "Bluetooth Settings",
+                          "Display & Brightness",
+                          "Sound & Ringtone",
+                          "Internal Storage",
+                          "Battery Usage",
+                          "Installed Applications",
+                          "Date & Time",
+                          "Language & Input",
+                          "Security",
+                          "Developer Options",
+                          "About Phone"
+                      };
+                      private static final String[] ACTIONS = {
+                          Settings.ACTION_WIFI_SETTINGS,
+                          Settings.ACTION_BLUETOOTH_SETTINGS,
+                          Settings.ACTION_DISPLAY_SETTINGS,
+                          Settings.ACTION_SOUND_SETTINGS,
+                          Settings.ACTION_INTERNAL_STORAGE_SETTINGS,
+                          Intent.ACTION_POWER_USAGE_SUMMARY,
+                          Settings.ACTION_APPLICATION_SETTINGS,
+                          Settings.ACTION_DATE_SETTINGS,
+                          Settings.ACTION_INPUT_METHOD_SETTINGS,
+                          Settings.ACTION_SECURITY_SETTINGS,
+                          Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                          Settings.ACTION_DEVICE_INFO_SETTINGS
+                      };
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_settings);
+                          ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                          ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                          if (am != null) am.getMemoryInfo(mi);
+                          Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                          int lvl = (bat != null) ? bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
+                          ((TextView) findViewById(R.id.sys_info_tv)).setText(
+                              "Model: " + Build.MODEL + " | Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
+                              + "ABI: " + Build.CPU_ABI + " | Free RAM: " + (mi.availMem / (1024 * 1024)) + " MB | BAT: " + (lvl >= 0 ? lvl + "%" : "?")
+                          );
+                          ((Button) findViewById(R.id.set_wifi)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) {
+                                  try {
+                                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                                      if (wm != null) {
+                                          boolean next = !wm.isWifiEnabled();
+                                          wm.setWifiEnabled(next);
+                                          Toast.makeText(MainActivity.this, "Wi-Fi: " + (next ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+                                      }
+                                  } catch (Exception e) {
+                                      Toast.makeText(MainActivity.this, "Wi-Fi unavailable", Toast.LENGTH_SHORT).show();
+                                  }
+                              }
+                          });
+                          ((Button) findViewById(R.id.set_bt)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) {
+                                  try {
+                                      BluetoothAdapter ba = BluetoothAdapter.getDefaultAdapter();
+                                      if (ba != null) {
+                                          if (ba.isEnabled()) { ba.disable(); Toast.makeText(MainActivity.this, "BT: OFF", Toast.LENGTH_SHORT).show(); }
+                                          else { ba.enable(); Toast.makeText(MainActivity.this, "BT: ON", Toast.LENGTH_SHORT).show(); }
+                                      }
+                                  } catch (Exception e) {
+                                      Toast.makeText(MainActivity.this, "BT unavailable", Toast.LENGTH_SHORT).show();
+                                  }
+                              }
+                          });
+                          ListView lv = (ListView) findViewById(R.id.sec_list);
+                          lv.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, TITLES));
+                          lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                              @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                                  try { startActivity(new Intent(ACTIONS[pos])); }
+                                  catch (Exception e) { Toast.makeText(MainActivity.this, "Not supported on this ROM", Toast.LENGTH_SHORT).show(); }
+                              }
+                          });
+                      }
+                  }'''
+              },
+              {
                   "slug": "launcher",
-                  "label": "Dyano Trebuchet",
+                  "module": "DyanoLauncher",
+                  "label": "Dyano Launcher",
                   "perms": [],
                   "is_home": True,
                   "layout_name": "activity_launcher.xml",
@@ -253,14 +387,12 @@ jobs:
                           lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                               @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                                   try {
-                                      String pkg = shownApps.get(pos).activityInfo.packageName;
-                                      Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                                      Intent launch = getPackageManager().getLaunchIntentForPackage(shownApps.get(pos).activityInfo.packageName);
                                       if (launch != null) startActivity(launch);
                                   } catch (Exception ignored) {}
                               }
                           });
-                          EditText box = (EditText) findViewById(R.id.search_box);
-                          box.addTextChangedListener(new TextWatcher() {
+                          ((EditText) findViewById(R.id.search_box)).addTextChangedListener(new TextWatcher() {
                               @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
                               @Override public void onTextChanged(CharSequence s, int a, int b, int c) { rebuild(s.toString()); }
                               @Override public void afterTextChanged(Editable s) {}
@@ -272,19 +404,15 @@ jobs:
                           String f = filter.trim().toLowerCase();
                           for (ResolveInfo r : allApps) {
                               String lbl = r.loadLabel(getPackageManager()).toString();
-                              if (f.isEmpty() || lbl.toLowerCase().contains(f)) {
-                                  shownApps.add(r);
-                                  labels.add(lbl);
-                              }
+                              if (f.isEmpty() || lbl.toLowerCase().contains(f)) { shownApps.add(r); labels.add(lbl); }
                           }
-                          adapter.clear();
-                          adapter.addAll(labels);
-                          adapter.notifyDataSetChanged();
+                          adapter.clear(); adapter.addAll(labels); adapter.notifyDataSetChanged();
                       }
                   }'''
               },
               {
                   "slug": "files",
+                  "module": "DyanoFiles",
                   "label": "Dyano Files",
                   "perms": ["android.permission.READ_EXTERNAL_STORAGE"],
                   "is_home": False,
@@ -330,9 +458,7 @@ jobs:
                           currentDir = Environment.getExternalStorageDirectory();
                           openDir(currentDir);
                           ((Button) findViewById(R.id.btn_up)).setOnClickListener(new View.OnClickListener() {
-                              @Override public void onClick(View v) {
-                                  if (currentDir != null && currentDir.getParentFile() != null) openDir(currentDir.getParentFile());
-                              }
+                              @Override public void onClick(View v) { if (currentDir != null && currentDir.getParentFile() != null) openDir(currentDir.getParentFile()); }
                           });
                           lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                               @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
@@ -342,114 +468,60 @@ jobs:
                       }
                       private void openDir(File dir) {
                           if (dir == null || !dir.exists()) return;
-                          currentDir = dir;
-                          pathTv.setText(dir.getAbsolutePath());
-                          File[] list = dir.listFiles();
-                          entries = (list != null) ? list : new File[0];
+                          currentDir = dir; pathTv.setText(dir.getAbsolutePath());
+                          File[] list = dir.listFiles(); entries = (list != null) ? list : new File[0];
                           Arrays.sort(entries);
                           List<String> names = new ArrayList<String>();
                           for (File f : entries) names.add((f.isDirectory() ? "[D] " : "[F] ") + f.getName());
-                          adapter.clear();
-                          adapter.addAll(names);
-                          adapter.notifyDataSetChanged();
+                          adapter.clear(); adapter.addAll(names); adapter.notifyDataSetChanged();
                       }
                   }'''
               },
               {
-                  "slug": "updater",
-                  "label": "Dyano OTA",
-                  "perms": [],
+                  "slug": "camera",
+                  "module": "DyanoCamera",
+                  "label": "Dyano Camera",
+                  "perms": ["android.permission.CAMERA"],
                   "is_home": False,
-                  "layout_name": "activity_updater.xml",
+                  "layout_name": "activity_camera.xml",
                   "layout": '''<?xml version="1.0" encoding="utf-8"?>
-                  <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-                      android:layout_width="match_parent" android:layout_height="match_parent" android:padding="14dp">
-                      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-                          <TextView android:id="@+id/ota_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" />
-                          <Button android:id="@+id/btn_check" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="12dp" android:text="Verify Local Build Props" />
-                      </LinearLayout>
-                  </ScrollView>''',
+                  <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent">
+                      <SurfaceView android:id="@+id/cam_surface" android:layout_width="match_parent" android:layout_height="match_parent" />
+                      <TextView android:id="@+id/cam_msg" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:layout_gravity="bottom|center_horizontal" android:padding="12dp"
+                          android:background="#88000000" android:textColor="#FFFFFF" android:text="Camera ready" />
+                  </FrameLayout>''',
                   "java": '''
                   import android.app.Activity;
-                  import android.os.Build;
+                  import android.hardware.Camera;
                   import android.os.Bundle;
-                  import android.view.View;
-                  import android.widget.Button;
+                  import android.view.SurfaceHolder;
+                  import android.view.SurfaceView;
                   import android.widget.TextView;
 
-                  public class MainActivity extends Activity {
+                  public class MainActivity extends Activity implements SurfaceHolder.Callback {
+                      private Camera cam;
+                      private TextView msg;
                       @Override protected void onCreate(Bundle b) {
                           super.onCreate(b);
-                          setContentView(R.layout.activity_updater);
-                          final TextView tv = (TextView) findViewById(R.id.ota_info);
-                          tv.setText(summary());
-                          ((Button) findViewById(R.id.btn_check)).setOnClickListener(new View.OnClickListener() {
-                              @Override public void onClick(View v) { tv.setText(summary() + "\\nStatus: Local build verified."); }
-                          });
+                          setContentView(R.layout.activity_camera);
+                          msg = (TextView) findViewById(R.id.cam_msg);
+                          ((SurfaceView) findViewById(R.id.cam_surface)).getHolder().addCallback(this);
                       }
-                      private String summary() {
-                          return "Channel: Dyanogenmod 4.4 (API " + Build.VERSION.SDK_INT + ")"
-                              + "\\nDevice: " + Build.DEVICE
-                              + "\\nModel: " + Build.MODEL
-                              + "\\nDisplay: " + Build.DISPLAY
-                              + "\\nABI: " + Build.CPU_ABI;
+                      @Override public void surfaceCreated(SurfaceHolder h) {
+                          try { cam = Camera.open(); cam.setPreviewDisplay(h); cam.startPreview(); msg.setText("Preview active"); }
+                          catch (Exception e) { msg.setText("Camera unavailable"); }
                       }
-                  }'''
-              },
-              {
-                  "slug": "settings",
-                  "label": "Dyano Settings",
-                  "perms": [],
-                  "is_home": False,
-                  "layout_name": "activity_settings.xml",
-                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
-                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-                      android:layout_width="match_parent" android:layout_height="match_parent"
-                      android:orientation="vertical" android:padding="12dp">
-                      <TextView android:id="@+id/mem_tv" android:layout_width="match_parent" android:layout_height="wrap_content"
-                          android:paddingBottom="10dp" android:textColor="#00E5FF" />
-                      <ListView android:id="@+id/sec_list" android:layout_width="match_parent" android:layout_height="match_parent" />
-                  </LinearLayout>''',
-                  "java": '''
-                  import android.app.Activity;
-                  import android.app.ActivityManager;
-                  import android.content.Intent;
-                  import android.os.Bundle;
-                  import android.provider.Settings;
-                  import android.view.View;
-                  import android.widget.AdapterView;
-                  import android.widget.ArrayAdapter;
-                  import android.widget.ListView;
-                  import android.widget.TextView;
-
-                  public class MainActivity extends Activity {
-                      private static final String[] TITLES = {"Wi-Fi", "Display", "Sound", "Applications", "About Phone"};
-                      private static final String[] ACTIONS = {
-                          Settings.ACTION_WIFI_SETTINGS,
-                          Settings.ACTION_DISPLAY_SETTINGS,
-                          Settings.ACTION_SOUND_SETTINGS,
-                          Settings.ACTION_APPLICATION_SETTINGS,
-                          Settings.ACTION_DEVICE_INFO_SETTINGS
-                      };
-                      @Override protected void onCreate(Bundle b) {
-                          super.onCreate(b);
-                          setContentView(R.layout.activity_settings);
-                          ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-                          ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-                          if (am != null) am.getMemoryInfo(mi);
-                          ((TextView) findViewById(R.id.mem_tv)).setText("Free RAM: " + (mi.availMem / (1024 * 1024)) + " MB");
-                          ListView lv = (ListView) findViewById(R.id.sec_list);
-                          lv.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, TITLES));
-                          lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-                              @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
-                                  try { startActivity(new Intent(ACTIONS[pos])); } catch (Exception ignored) {}
-                              }
-                          });
+                      @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hgt) {}
+                      @Override public void surfaceDestroyed(SurfaceHolder h) {
+                          if (cam != null) { try { cam.stopPreview(); cam.release(); } catch (Exception ignored) {} cam = null; }
                       }
                   }'''
               },
               {
                   "slug": "gallery",
+                  "module": "DyanoGallery",
                   "label": "Dyano Gallery",
                   "perms": ["android.permission.READ_EXTERNAL_STORAGE"],
                   "is_home": False,
@@ -489,14 +561,12 @@ jobs:
                               c = getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                                   new String[]{MediaStore.Images.Media.DATA}, null, null, null);
                               if (c != null) while (c.moveToNext()) paths.add(c.getString(0));
-                          } catch (Exception ignored) {}
-                          finally { if (c != null) c.close(); }
+                          } catch (Exception ignored) {} finally { if (c != null) c.close(); }
                           ListView lv = (ListView) findViewById(R.id.img_list);
                           lv.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, paths));
                           lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                               @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
-                                  BitmapFactory.Options opts = new BitmapFactory.Options();
-                                  opts.inSampleSize = 4;
+                                  BitmapFactory.Options opts = new BitmapFactory.Options(); opts.inSampleSize = 4;
                                   Bitmap bm = BitmapFactory.decodeFile(paths.get(pos), opts);
                                   if (bm != null) iv.setImageBitmap(bm);
                               }
@@ -506,7 +576,8 @@ jobs:
               },
               {
                   "slug": "music",
-                  "label": "Dyano Apollo",
+                  "module": "DyanoMusic",
+                  "label": "Dyano Music",
                   "perms": ["android.permission.READ_EXTERNAL_STORAGE"],
                   "is_home": False,
                   "layout_name": "activity_music.xml",
@@ -548,8 +619,7 @@ jobs:
                               c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                                   new String[]{MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.DATA}, null, null, null);
                               if (c != null) while (c.moveToNext()) { titles.add(c.getString(0)); data.add(c.getString(1)); }
-                          } catch (Exception ignored) {}
-                          finally { if (c != null) c.close(); }
+                          } catch (Exception ignored) {} finally { if (c != null) c.close(); }
                           ((Button) findViewById(R.id.btn_stop)).setOnClickListener(new View.OnClickListener() {
                               @Override public void onClick(View v) { stopPlayer(); nowTv.setText("Stopped"); }
                           });
@@ -558,66 +628,18 @@ jobs:
                           lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                               @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                                   stopPlayer();
-                                  try {
-                                      mp = new MediaPlayer();
-                                      mp.setDataSource(data.get(pos));
-                                      mp.prepare();
-                                      mp.start();
-                                      nowTv.setText("Playing: " + titles.get(pos));
-                                  } catch (Exception e) { nowTv.setText("Play err"); }
+                                  try { mp = new MediaPlayer(); mp.setDataSource(data.get(pos)); mp.prepare(); mp.start(); nowTv.setText("Playing: " + titles.get(pos)); }
+                                  catch (Exception e) { nowTv.setText("Play err"); }
                               }
                           });
                       }
-                      private void stopPlayer() {
-                          if (mp != null) { try { mp.stop(); mp.release(); } catch (Exception ignored) {} mp = null; }
-                      }
+                      private void stopPlayer() { if (mp != null) { try { mp.stop(); mp.release(); } catch (Exception ignored) {} mp = null; } }
                       @Override protected void onDestroy() { stopPlayer(); super.onDestroy(); }
                   }'''
               },
               {
-                  "slug": "camera",
-                  "label": "Dyano Camera",
-                  "perms": ["android.permission.CAMERA"],
-                  "is_home": False,
-                  "layout_name": "activity_camera.xml",
-                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
-                  <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-                      android:layout_width="match_parent" android:layout_height="match_parent">
-                      <SurfaceView android:id="@+id/cam_surface" android:layout_width="match_parent" android:layout_height="match_parent" />
-                      <TextView android:id="@+id/cam_msg" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                          android:layout_gravity="bottom|center_horizontal" android:padding="12dp"
-                          android:background="#88000000" android:textColor="#FFFFFF" android:text="Camera ready" />
-                  </FrameLayout>''',
-                  "java": '''
-                  import android.app.Activity;
-                  import android.hardware.Camera;
-                  import android.os.Bundle;
-                  import android.view.SurfaceHolder;
-                  import android.view.SurfaceView;
-                  import android.widget.TextView;
-
-                  public class MainActivity extends Activity implements SurfaceHolder.Callback {
-                      private Camera cam;
-                      private TextView msg;
-                      @Override protected void onCreate(Bundle b) {
-                          super.onCreate(b);
-                          setContentView(R.layout.activity_camera);
-                          msg = (TextView) findViewById(R.id.cam_msg);
-                          SurfaceView sv = (SurfaceView) findViewById(R.id.cam_surface);
-                          sv.getHolder().addCallback(this);
-                      }
-                      @Override public void surfaceCreated(SurfaceHolder h) {
-                          try { cam = Camera.open(); cam.setPreviewDisplay(h); cam.startPreview(); msg.setText("Preview active"); }
-                          catch (Exception e) { msg.setText("Camera unavailable"); }
-                      }
-                      @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hgt) {}
-                      @Override public void surfaceDestroyed(SurfaceHolder h) {
-                          if (cam != null) { try { cam.stopPreview(); cam.release(); } catch (Exception ignored) {} cam = null; }
-                      }
-                  }'''
-              },
-              {
                   "slug": "browser",
+                  "module": "DyanoBrowser",
                   "label": "Dyano Browser",
                   "perms": ["android.permission.INTERNET"],
                   "is_home": False,
@@ -662,6 +684,7 @@ jobs:
               },
               {
                   "slug": "notes",
+                  "module": "DyanoNotes",
                   "label": "Dyano Notes",
                   "perms": [],
                   "is_home": False,
@@ -691,10 +714,8 @@ jobs:
                           setContentView(R.layout.activity_notes);
                           final EditText et = (EditText) findViewById(R.id.note_edit);
                           try {
-                              FileInputStream fis = openFileInput(F);
-                              byte[] buf = new byte[fis.available()];
-                              fis.read(buf); fis.close();
-                              et.setText(new String(buf, "UTF-8"));
+                              FileInputStream fis = openFileInput(F); byte[] buf = new byte[fis.available()];
+                              fis.read(buf); fis.close(); et.setText(new String(buf, "UTF-8"));
                           } catch (Exception ignored) {}
                           ((Button) findViewById(R.id.btn_save)).setOnClickListener(new View.OnClickListener() {
                               @Override public void onClick(View v) {
@@ -710,6 +731,7 @@ jobs:
               },
               {
                   "slug": "calculator",
+                  "module": "DyanoCalculator",
                   "label": "Dyano Calc",
                   "perms": [],
                   "is_home": False,
@@ -762,6 +784,7 @@ jobs:
               },
               {
                   "slug": "terminal",
+                  "module": "DyanoTerminal",
                   "label": "Dyano Shell",
                   "perms": [],
                   "is_home": False,
@@ -815,12 +838,58 @@ jobs:
                       }
                   }'''
               },
+              {
+                  "slug": "updater",
+                  "module": "DyanoUpdater",
+                  "label": "Dyano Updater",
+                  "perms": [],
+                  "is_home": False,
+                  "layout_name": "activity_updater.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent" android:padding="14dp">
+                      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                          <TextView android:id="@+id/ota_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" />
+                          <Button android:id="@+id/btn_check" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="12dp" android:text="Verify Local Build Props" />
+                      </LinearLayout>
+                  </ScrollView>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.os.Build;
+                  import android.os.Bundle;
+                  import android.view.View;
+                  import android.widget.Button;
+                  import android.widget.TextView;
+
+                  public class MainActivity extends Activity {
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_updater);
+                          final TextView tv = (TextView) findViewById(R.id.ota_info);
+                          tv.setText(summary());
+                          ((Button) findViewById(R.id.btn_check)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) { tv.setText(summary() + "\\nStatus: Local build verified."); }
+                          });
+                      }
+                      private String summary() {
+                          return "Channel: Dyanogenmod 4.4 (API " + Build.VERSION.SDK_INT + ")"
+                              + "\\nDevice: " + Build.DEVICE
+                              + "\\nModel: " + Build.MODEL
+                              + "\\nDisplay: " + Build.DISPLAY
+                              + "\\nABI: " + Build.CPU_ABI;
+                      }
+                  }'''
+              },
           ]
 
+          base = "distro_sdk/apps"
+          mods = []
           for app in APPS:
               slug = app["slug"]
+              mod = app["module"]
+              mods.append(mod)
               pkg = f"com.dyanogenmod.{slug}"
-              root = os.path.join("build_apps_src", slug)
+              root = os.path.join(base, mod)
               src_dir = os.path.join(root, "src", pkg.replace(".", "/"))
               lay_dir = os.path.join(root, "res", "layout")
               val_dir = os.path.join(root, "res", "values")
@@ -852,18 +921,25 @@ jobs:
               open(os.path.join(val_dir, "styles.xml"), "w", encoding="utf-8").write(COMMON_STYLES.strip() + "\n")
               open(os.path.join(lay_dir, app["layout_name"]), "w", encoding="utf-8").write(app["layout"].strip() + "\n")
               open(os.path.join(src_dir, "MainActivity.java"), "w", encoding="utf-8").write(f"package {pkg};\n" + app["java"].strip() + "\n")
+              open(os.path.join(root, "Android.mk"), "w", encoding="utf-8").write(
+                  f"LOCAL_PATH := $(call my-dir)\ninclude $(CLEAR_VARS)\nLOCAL_MODULE := {mod}\nLOCAL_MODULE_TAGS := optional\nLOCAL_SRC_FILES := $(call all-java-files-under, src)\nLOCAL_SDK_VERSION := 19\ninclude $(BUILD_PACKAGE)\n"
+              )
+
+          open(os.path.join(base, "apps_list.mk"), "w", encoding="utf-8").write(
+              "DM_CORE_APPS := \\\n  " + " \\\n  ".join(mods) + "\nPRODUCT_PACKAGES += $(DM_CORE_APPS)\n"
+          )
           PY
 
-      - name: Compile, DEX (API 19), zipalign, sign & verify all 11 APKs
+      - name: Compile, DEX (API 19), zipalign, sign & verify APKs into vendor/dyano/app
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/28.0.3"
           PLAT="$ANDROID_HOME/platforms/android-28/android.jar"
-          mkdir -p out_apks /tmp/ks
+          mkdir -p vendor/dyano/app /tmp/ks
           keytool -genkeypair -v -keystore /tmp/ks/dm.keystore -storepass android -alias dyano -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Dyanogenmod,O=DM,C=EG" >/dev/null 2>&1
 
-          for app_dir in build_apps_src/*; do
+          for app_dir in distro_sdk/apps/Dyano*; do
             [ -d "$app_dir" ] || continue
             name="$(basename "$app_dir")"
             obj="/tmp/obj/$name"
@@ -877,24 +953,25 @@ jobs:
             (cd "$obj" && "$BT/aapt" add -f unsigned.apk classes.dex >/dev/null)
             "$BT/zipalign" -f 4 "$obj/unsigned.apk" "$obj/aligned.apk"
             "$BT/apksigner" sign --ks /tmp/ks/dm.keystore --ks-pass pass:android --ks-key-pass pass:android \
-              --out "out_apks/Dyano_${name}.apk" "$obj/aligned.apk"
-            "$BT/apksigner" verify "out_apks/Dyano_${name}.apk"
+              --out "vendor/dyano/app/${name}.apk" "$obj/aligned.apk"
+            "$BT/apksigner" verify "vendor/dyano/app/${name}.apk"
           done
-          ls -lh out_apks/
+          ls -lh vendor/dyano/app/
+
+      - name: Commit and push organized repo + signed APKs
+        if: ${{ env.PUSH_CHANGES == 'true' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add distro_sdk vendor/dyano assets/store
+          if ! git diff --cached --quiet; then
+            git commit -m "build(dm-4.4): organize distro_sdk/apps, rich Settings, safe StatusUI & signed APKs"
+            git push origin "HEAD:${TARGET_BRANCH}"
+          fi
 
       - name: Upload signed APKs artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dyano-dm44-11-signed-apks
-          path: out_apks/*.apk
-
-      - name: Optional copy to vendor/dyano/app and push
-        if: ${{ env.PUSH_APKS == 'true' }}
-        run: |
-          set -euo pipefail
-          mkdir -p vendor/dyano/app
-          cp -f out_apks/*.apk vendor/dyano/app/
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add vendor/dyano/app
-          git diff --cached --quiet || (git commit -m "build(dm-4.4): 11 unique CM-style API-19 signed APKs" && git push origin "HEAD:${TARGET_BRANCH}")
+          name: dyano-dm44-signed-apks
+          path: vendor/dyano/app/*.apk
