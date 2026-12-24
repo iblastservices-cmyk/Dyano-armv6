@@ -1,11 +1,11 @@
-# DM ARMv6 Summary Report
+# Dyano ARMv6 Summary Report
 
-| Device | Status | Size (bytes) | File Type | BL | AP | CP | CSC | PL/PIT |
-| :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: |
-| beni | REJECTED_HTML | 317914 | HTML document, ASCII text, with very long lines (62281) | 0 | 0 | 0 | 0 | 0 |
-| cooper | REJECTED_HTML | 317930 | HTML document, ASCII text, with very long lines (62278) | 0 | 0 | 0 | 0 | 0 |
-| cooperve | REJECTED_HTML | 317957 | HTML document, ASCII text, with very long lines (62266) | 0 | 0 | 0 | 0 | 0 |
-| gio | REJECTED_HTML | 317914 | HTML document, ASCII text, with very long lines (62285) | 0 | 0 | 0 | 0 | 0 |
-| tass | REJECTED_HTML | 317912 | HTML document, ASCII text, with very long lines (62280) | 0 | 0 | 0 | 0 | 0 |
-| tassve | REJECTED_HTML | 317652 | HTML document, ASCII text, with very long lines (62357) | 0 | 0 | 0 | 0 | 0 |
-| totoro | VERIFIED_ARCHIVE | 138484977 | Zip archive data, at least v2.0 to extract, compression method=deflate | 0 | 0 | 0 | 0 | 0 |
+| Device | Group | Status | Size (bytes) | BL | AP | CP | CSC | PL/PIT | Harvest |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| beni | qualcomm | REJECTED_HTML | 317914 | 0 | 0 | 0 | 0 | 0 | 0 |
+| cooper | qualcomm | REJECTED_HTML | 317914 | 0 | 0 | 0 | 0 | 0 | 0 |
+| cooperve | broadcom | REJECTED_HTML | 317955 | 0 | 0 | 0 | 0 | 0 | 0 |
+| gio | qualcomm | REJECTED_HTML | 317913 | 0 | 0 | 0 | 0 | 0 | 0 |
+| tass | qualcomm | REJECTED_HTML | 317912 | 0 | 0 | 0 | 0 | 0 | 0 |
+| tassve | broadcom | REJECTED_HTML | 317667 | 0 | 0 | 0 | 0 | 0 | 0 |
+| totoro | broadcom | VERIFIED_ARCHIVE | 138484977 | 0 | 0 | 0 | 0 | 0 | 0 |
