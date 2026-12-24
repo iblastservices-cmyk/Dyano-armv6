@@ -434,27 +434,79 @@ jobs:
         if: ${{ env.BUILD_APKS == 'true' }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq openjdk-8-jdk unzip wget >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openjdk-8-jdk unzip wget >/dev/null
+
           mkdir -p "$ANDROID_HOME/cmdline-tools" /tmp/ks
           if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmd.zip
-            unzip -q /tmp/cmd.zip -d /tmp/cmd_ext && mv /tmp/cmd_ext/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+            unzip -q /tmp/cmd.zip -d /tmp/cmd_ext
+            rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+            mv /tmp/cmd_ext/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
           fi
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;28.0.3" "platforms;android-28" >/dev/null
-          keytool -genkeypair -v -keystore /tmp/ks/dm.keystore -storepass android -alias dm -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=DM,O=ARMv6,C=EG" >/dev/null 2>&1
-          BT="$ANDROID_HOME/build-tools/28.0.3"; PLAT="$ANDROID_HOME/platforms/android-28/android.jar"
+
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          (while true; do echo y; done) | "$SDKM" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "build-tools;28.0.3" "platforms;android-28" >/tmp/sdk.log 2>&1
+          RC=$?
+          set -o pipefail
+          if [ "$RC" -ne 0 ]; then
+            cat /tmp/sdk.log
+            exit "$RC"
+          fi
+
+          BT="$ANDROID_HOME/build-tools/28.0.3"
+          PLAT="$ANDROID_HOME/platforms/android-28/android.jar"
+          test -x "$BT/aapt"
+          test -x "$BT/dx"
+          test -x "$BT/zipalign"
+          test -x "$BT/apksigner"
+          test -f "$PLAT"
+
+          keytool -genkeypair -v -keystore /tmp/ks/dm.keystore \
+            -storepass android -alias dm -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=DM,O=ARMv6,C=EG" >/dev/null 2>&1
+
           for app_dir in distro_sdk/apps/DM*; do
             [ -d "$app_dir" ] || continue
-            name="$(basename "$app_dir")"; obj="/tmp/obj/$name"
+            name="$(basename "$app_dir")"
+            obj="/tmp/obj/$name"
+            rm -rf "$obj"
             mkdir -p "$obj/gen" "$obj/classes"
-            "$BT/aapt" package -f -m -J "$obj/gen" -M "$app_dir/AndroidManifest.xml" -S "$app_dir/res" -I "$PLAT"
+
+            "$BT/aapt" package -f -m -J "$obj/gen" \
+              -M "$app_dir/AndroidManifest.xml" \
+              -S "$app_dir/res" \
+              -I "$PLAT"
+
             find "$app_dir/src" "$obj/gen" -name "*.java" > "$obj/sources.txt"
-            javac -encoding UTF-8 -source 1.7 -target 1.7 -bootclasspath "$PLAT" -d "$obj/classes" @"$obj/sources.txt"
-            "$BT/dx" --dex --min-sdk-version=19 --output="$obj/classes.dex" "$obj/classes"
-            "$BT/aapt" package -f -M "$app_dir/AndroidManifest.xml" -S "$app_dir/res" -I "$PLAT" -F "$obj/unsigned.apk"
+            javac -encoding UTF-8 -source 1.7 -target 1.7 \
+              -bootclasspath "$PLAT" \
+              -d "$obj/classes" \
+              @"$obj/sources.txt"
+
+            "$BT/dx" --dex --min-sdk-version=19 \
+              --output="$obj/classes.dex" \
+              "$obj/classes"
+
+            "$BT/aapt" package -f \
+              -M "$app_dir/AndroidManifest.xml" \
+              -S "$app_dir/res" \
+              -I "$PLAT" \
+              -F "$obj/unsigned.apk"
+
             (cd "$obj" && "$BT/aapt" add -f unsigned.apk classes.dex >/dev/null)
             "$BT/zipalign" -f 4 "$obj/unsigned.apk" "$obj/aligned.apk"
-            "$BT/apksigner" sign --ks /tmp/ks/dm.keystore --ks-pass pass:android --ks-key-pass pass:android --out "vendor/dm/app/${name}.apk" "$obj/aligned.apk"
+
+            "$BT/apksigner" sign \
+              --ks /tmp/ks/dm.keystore \
+              --ks-pass pass:android \
+              --ks-key-pass pass:android \
+              --out "vendor/dm/app/${name}.apk" \
+              "$obj/aligned.apk"
+
             "$BT/apksigner" verify "vendor/dm/app/${name}.apk"
           done
           ls -lh vendor/dm/app/
