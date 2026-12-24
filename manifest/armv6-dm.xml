@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="gh" fetch="https://github.com/" />
+  <default revision="refs/heads/master" remote="gh" sync-j="4" />
+
+  <!-- ARMv6 Devices -->
+  <project path="device/samsung/tassve" name="CyanogenMod-ARMv6/android_device_samsung_tassve" />
+  <project path="device/samsung/tass" name="androidarmv6/android_device_samsung_tass" />
+  <project path="device/samsung/gio" name="androidarmv6/android_device_samsung_gio" />
+  <project path="device/samsung/cooper" name="androidarmv6/android_device_samsung_cooper" />
+  <project path="device/samsung/beni" name="androidarmv6/android_device_samsung_beni" />
+  <project path="device/samsung/totoro" name="androidarmv6/android_device_samsung_totoro" />
+  <project path="device/samsung/cooperve" name="androidarmv6/android_device_samsung_cooperve" />
+  <project path="device/samsung/bcm21553-common" name="androidarmv6/android_device_samsung_bcm21553-common" />
+
+  <!-- Kernels & Vendor -->
+  <project path="kernel/samsung/msm7x27" name="androidarmv6/android_kernel_samsung_msm7x27" />
+  <project path="kernel/samsung/bcm21553-common" name="CyanogenMod-ARMv6/android_kernel_samsung_bcm21553-common" />
+  <project path="vendor/samsung/common" name="androidarmv6/android_vendor_samsung" />
+
+  <!-- System & Hardware -->
+  <project path="system/core" name="androidarmv6/android_system_core" />
+  <project path="system/vold" name="androidarmv6/android_system_vold" />
+  <project path="system/netd" name="androidarmv6/android_system_netd" />
+  <project path="hardware/msm7k" name="androidarmv6/android_hardware_msm7k" />
+  <project path="hardware/broadcom/brcm_usrlib" name="androidarmv6/android_hardware_broadcom_brcm_usrlib" />
+  <project path="hardware/samsung" name="androidarmv6/android_hardware_samsung" />
+  <project path="external/sepolicy" name="androidarmv6/android_external_sepolicy" />
+</manifest>

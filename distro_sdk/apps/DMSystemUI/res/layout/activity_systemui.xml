@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+     <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="#0A0E14">
+         <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:background="#05070A" android:gravity="center_vertical" android:orientation="horizontal" android:paddingLeft="10dp" android:paddingRight="10dp">
+             <TextView android:id="@+id/dm_fw_tag" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="DM Framework UI" android:textColor="#00D8FF" android:textStyle="bold" />
+             <TextView android:id="@+id/dm_clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="00:00" android:textColor="#EAF2F8" android:paddingRight="10dp" />
+             <TextView android:id="@+id/dm_bat" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--%" android:textColor="#00D8FF" />
+         </LinearLayout>
+         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#121923" android:orientation="horizontal" android:padding="8dp">
+             <Button android:id="@+id/dm_btn_wifi" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="Wi-Fi" />
+             <Button android:id="@+id/dm_btn_bt" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="BT" />
+             <Button android:id="@+id/dm_btn_settings" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:text="Settings" />
+         </LinearLayout>
+         <TextView android:id="@+id/dm_fw_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="12dp" android:textColor="#8FA3B8" android:text="Safe overlay mode (does not replace system SystemUI)" />
+     </LinearLayout>

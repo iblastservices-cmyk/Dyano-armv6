@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dm_bg">#0A0E14</color>
+    <color name="dm_panel">#121923</color>
+    <color name="dm_bar">#05070A</color>
+    <color name="dm_cyan">#00D8FF</color>
+    <color name="dm_text">#EAF2F8</color>
+    <style name="Theme.DM" parent="@android:style/Theme.Holo">
+        <item name="android:windowBackground">@color/dm_bg</item>
+        <item name="android:colorBackground">@color/dm_bg</item>
+        <item name="android:textColor">@color/dm_text</item>
+        <item name="android:actionBarStyle">@style/Widget.DM.Bar</item>
+    </style>
+    <style name="Widget.DM.Bar" parent="@android:style/Widget.Holo.ActionBar">
+        <item name="android:background">@color/dm_panel</item>
+    </style>
+</resources>

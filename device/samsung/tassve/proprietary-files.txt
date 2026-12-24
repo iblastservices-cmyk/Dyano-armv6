@@ -1,0 +1,3 @@
+# Extract device-specific blobs from stock firmware dump
+system/lib/egl/libGLES_android.so
+system/etc/firmware/

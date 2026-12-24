@@ -1,0 +1,11 @@
+ro.build.id=KOT49H
+ro.build.display.id=DM-4.4-ARMv6
+ro.build.version.release=4.4.4
+ro.build.version.sdk=19
+ro.product.brand=DM
+ro.product.manufacturer=Dyanogenmod-ARMv6
+ro.product.cpu.abi=armeabi-v6l
+ro.product.cpu.abi2=armeabi
+dalvik.vm.heapsize=128m
+wifi.supplicant_scan_interval=180
+debug.sf.hw=1
