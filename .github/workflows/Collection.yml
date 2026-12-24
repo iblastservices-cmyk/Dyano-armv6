@@ -1,10 +1,10 @@
-name: Samsung ARMv6 DM-4.4 Complete Workflow
+name: DM Final Build (Current Branch + CM Theme + com.dyanogenmod)
 
 on:
   workflow_dispatch:
     inputs:
-      clone_known:
-        description: "Try cloning known Samsung ARMv6 repos first (non-blocking)"
+      push_changes:
+        description: "Commit and push generated source and signed APKs to current branch"
         required: true
         default: "true"
         type: choice
@@ -16,225 +16,523 @@ permissions:
   contents: write
 
 jobs:
-  build-tree:
+  dm-build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 90
     env:
-      DM_BRANCH: "dm-4.4"
-      CLONE_KNOWN: ${{ inputs.clone_known }}
-      GIT_TERMINAL_PROMPT: "0"
+      PUSH_CHANGES: ${{ inputs.push_changes }}
+      CURRENT_BRANCH: ${{ github.ref_name }}
+      ANDROID_HOME: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout dm-4.4 only
+      - name: Checkout current branch
         uses: actions/checkout@v4
         with:
-          ref: dm-4.4
+          ref: ${{ github.ref }}
+          fetch-depth: 1
 
-      - name: Prepare Samsung-only folders, store slot, and bootanimation
+      - name: Install JDK 8 & Android SDK build-tools
         run: |
           set -euo pipefail
-          mkdir -p assets/store vendor/dyano/prebuilt/store vendor/dyano/config local_manifests
-
-          # Remove non-Samsung trees while keeping vendor/dyano
-          for root_dir in device kernel vendor; do
-            if [ -d "$root_dir" ]; then
-              for entry in "$root_dir"/*; do
-                [ -e "$entry" ] || continue
-                base="$(basename "$entry")"
-                if [ "$root_dir" = "vendor" ] && [ "$base" = "dyano" ]; then
-                  continue
-                fi
-                if [ "$base" != "samsung" ]; then
-                  rm -rf "$entry"
-                fi
-              done
-            fi
-          done
-
-          # Store slot placeholder
-          if [ ! -f "assets/store/README.txt" ]; then
-            cat <<'EOF' > assets/store/README.txt
-          Place Dyanogenmod Store APK(s) here (e.g. DyanoStore.apk).
-          EOF
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openjdk-8-jdk unzip wget >/dev/null
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmd.zip
+            unzip -q /tmp/cmd.zip -d /tmp/cmd_ext
+            mv /tmp/cmd_ext/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
           fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "build-tools;28.0.3" "platforms;android-28" >/dev/null
 
-          # Copy store APKs if present
-          shopt -s nullglob
-          store_apks=(assets/store/*.apk)
-          if [ ${#store_apks[@]} -gt 0 ]; then
-            cp -f "${store_apks[@]}" "vendor/dyano/prebuilt/store/"
-          fi
-          shopt -u nullglob
-
-          # Verify and copy bootanimation.zip if present
-          if [ -f "assets/bootanimation.zip" ]; then
-            unzip -tq "assets/bootanimation.zip" >/dev/null
-            cp -f "assets/bootanimation.zip" "vendor/dyano/prebuilt/bootanimation.zip"
-          fi
-
-          # Common Dyanogenmod 4.4 config (no CyanogenMod references)
-          cat <<'EOF' > vendor/dyano/config/common.mk
-          DM_BRAND := Dyanogenmod
-          DM_SERIES := dm-4.4
-          DM_ARCH := armv6
-
-          PRODUCT_BRAND := Dyanogenmod
-          PRODUCT_PROPERTY_OVERRIDES += \
-              ro.dyanogenmod.brand=Dyanogenmod \
-              ro.dyanogenmod.series=$(DM_SERIES) \
-              ro.dyanogenmod.arch=$(DM_ARCH)
-
-          ifneq ($(wildcard vendor/dyano/prebuilt/bootanimation.zip),)
-          PRODUCT_COPY_FILES += \
-              vendor/dyano/prebuilt/bootanimation.zip:system/media/bootanimation.zip
-          endif
-
-          DM_STORE_APKS := $(wildcard vendor/dyano/prebuilt/store/*.apk)
-          PRODUCT_COPY_FILES += $(foreach apk,$(DM_STORE_APKS),$(apk):system/app/$(notdir $(apk)))
-          EOF
-
-          # Samsung ARMv6 devices catalog
-          cat <<'EOF' > devices.csv
-          codename,brand,model,platform,branch
-          tassve,samsung,GT-S5570I,bcm21553,dm-4.4
-          tass,samsung,GT-S5570,msm7x27,dm-4.4
-          gio,samsung,GT-S5660,msm7x27,dm-4.4
-          cooper,samsung,GT-S5830,msm7x27,dm-4.4
-          beni,samsung,GT-S5670,msm7x27,dm-4.4
-          totoro,samsung,GT-S5360,bcm21553,dm-4.4
-          cooperve,samsung,GT-S5830i,bcm21553,dm-4.4
-          luisa,samsung,GT-S5570B,msm7x27,dm-4.4
-          trebon,samsung,GT-S7500,msm7x27,dm-4.4
-          jena,samsung,GT-S7500L,msm7x27,dm-4.4
-          EOF
-
-      - name: Import known Samsung ARMv6 repos sequentially (non-blocking)
-        if: ${{ inputs.clone_known == 'true' }}
+      - name: Generate DM theme, framework-like SystemUI & all com.dyanogenmod.* apps
         run: |
           set -euo pipefail
-          SAMSUNG_REPOS=(
-            "device/samsung/tassve|https://github.com/broadcomCM/android_device_samsung_tassve.git|ics"
-            "device/samsung/tassve-alberto|https://github.com/Alberto96/android_device_samsung_tassve.git|ics"
-            "device/samsung/tass|https://github.com/psyke83/android_device_samsung_tass.git|cm-11.0"
-            "device/samsung/gio|https://github.com/androidarmv6/android_device_samsung_gio.git|cm-11.0"
-            "device/samsung/gio-old|https://github.com/ItachiSan/android_device_samsung_gio-old.git|master"
-            "device/samsung/cooper|https://github.com/androidarmv6/android_device_samsung_cooper.git|cm-10.2"
-            "device/samsung/cooperve|https://github.com/androidarmv6/android_device_samsung_cooperve.git|cm-11.0"
-            "device/samsung/beni|https://github.com/speedbot/android_device_samsung_beni.git|master"
-            "vendor/samsung/beni|https://github.com/speedbot/android_vendor_samsung_beni.git|master"
-            "device/samsung/totoro|https://github.com/androidarmv6/android_device_samsung_totoro.git|cm-11.0"
-            "kernel/samsung/msm7x27|https://github.com/mirror-androidarmv6/android_kernel_samsung_msm7x27.git|cm-11.0"
-            "vendor/samsung/msm7x27|https://github.com/mirror-androidarmv6/android_vendor_samsung.git|cm-11.0"
-          )
+          mkdir -p distro_sdk/apps vendor/dyano/app
 
-          : > samsung_import_report.txt
-          for entry in "${SAMSUNG_REPOS[@]}"; do
-            IFS='|' read -r dest url branch <<< "$entry"
-            rm -rf "$dest"
-            mkdir -p "$(dirname "$dest")"
-            if git clone --depth=1 --branch "$branch" "$url" "$dest" >/dev/null 2>&1 \
-               || git clone --depth=1 "$url" "$dest" >/dev/null 2>&1; then
-              rm -rf "$dest/.git"
-              echo "OK   | $dest | $url" >> samsung_import_report.txt
-            else
-              rm -rf "$dest"
-              echo "FAIL | $dest | $url" >> samsung_import_report.txt
-            fi
-          done
-
-      - name: Generate 3 core specs, missing extras, and com.dyanogenmod.example
-        run: |
-          set -euo pipefail
           python3 - <<'PY'
-          import csv, os
+          import os
 
-          manifest_lines = [
-              '<?xml version="1.0" encoding="UTF-8"?>',
-              '<manifest>',
-              '  <remote name="local" fetch="." />',
-              '  <default revision="dm-4.4" remote="local" />',
+          DM_THEME_XML = '''<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="dm_bg">#0A0E14</color>
+              <color name="dm_panel">#121923</color>
+              <color name="dm_bar">#05070A</color>
+              <color name="dm_cyan">#00D8FF</color>
+              <color name="dm_blue">#1E88E5</color>
+              <color name="dm_text">#EAF2F8</color>
+              <color name="dm_sub">#8FA3B8</color>
+
+              <style name="Theme.DM" parent="@android:style/Theme.Holo">
+                  <item name="android:windowBackground">@color/dm_bg</item>
+                  <item name="android:colorBackground">@color/dm_bg</item>
+                  <item name="android:textColor">@color/dm_text</item>
+                  <item name="android:actionBarStyle">@style/Widget.DM.ActionBar</item>
+              </style>
+
+              <style name="Widget.DM.ActionBar" parent="@android:style/Widget.Holo.ActionBar">
+                  <item name="android:background">@color/dm_panel</item>
+                  <item name="android:titleTextStyle">@style/Text.DM.ActionBarTitle</item>
+              </style>
+
+              <style name="Text.DM.ActionBarTitle" parent="@android:style/TextAppearance.Holo.Widget.ActionBar.Title">
+                  <item name="android:textColor">@color/dm_cyan</item>
+              </style>
+          </resources>
+          '''
+
+          APPS = [
+              {
+                  "slug": "systemui",
+                  "module": "DMSystemUI",
+                  "label": "DM SystemUI",
+                  "perms": [
+                      "android.permission.ACCESS_WIFI_STATE",
+                      "android.permission.CHANGE_WIFI_STATE",
+                      "android.permission.BLUETOOTH",
+                      "android.permission.BLUETOOTH_ADMIN",
+                  ],
+                  "is_home": False,
+                  "layout_name": "activity_systemui.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent"
+                      android:orientation="vertical" android:background="#0A0E14">
+                      <LinearLayout android:layout_width="match_parent" android:layout_height="34dp"
+                          android:background="#05070A" android:gravity="center_vertical"
+                          android:orientation="horizontal" android:paddingLeft="10dp" android:paddingRight="10dp">
+                          <TextView android:id="@+id/dm_fw_tag" android:layout_width="0dp" android:layout_height="wrap_content"
+                              android:layout_weight="1" android:text="DM Framework UI" android:textColor="#00D8FF" android:textStyle="bold" />
+                          <TextView android:id="@+id/dm_clock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                              android:text="00:00" android:textColor="#EAF2F8" android:paddingRight="10dp" />
+                          <TextView android:id="@+id/dm_bat" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                              android:text="--%" android:textColor="#00D8FF" />
+                      </LinearLayout>
+                      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:background="#121923" android:orientation="horizontal" android:padding="8dp">
+                          <Button android:id="@+id/dm_btn_wifi" android:layout_width="0dp" android:layout_height="44dp"
+                              android:layout_weight="1" android:text="Wi-Fi" />
+                          <Button android:id="@+id/dm_btn_bt" android:layout_width="0dp" android:layout_height="44dp"
+                              android:layout_weight="1" android:text="BT" />
+                          <Button android:id="@+id/dm_btn_settings" android:layout_width="0dp" android:layout_height="44dp"
+                              android:layout_weight="1" android:text="Settings" />
+                      </LinearLayout>
+                      <TextView android:id="@+id/dm_fw_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:padding="12dp" android:textColor="#8FA3B8"
+                          android:text="Safe overlay mode: does not replace /system/priv-app/SystemUI" />
+                  </LinearLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.app.ActivityManager;
+                  import android.bluetooth.BluetoothAdapter;
+                  import android.content.BroadcastReceiver;
+                  import android.content.Context;
+                  import android.content.Intent;
+                  import android.content.IntentFilter;
+                  import android.net.wifi.WifiManager;
+                  import android.os.BatteryManager;
+                  import android.os.Build;
+                  import android.os.Bundle;
+                  import android.provider.Settings;
+                  import android.view.View;
+                  import android.widget.Button;
+                  import android.widget.TextView;
+                  import java.text.SimpleDateFormat;
+                  import java.util.Date;
+                  import java.util.Locale;
+
+                  public class MainActivity extends Activity {
+                      private TextView clockTv, batTv, statusTv;
+                      private final BroadcastReceiver rx = new BroadcastReceiver() {
+                          @Override public void onReceive(Context c, Intent i) {
+                              int lvl = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                              String t = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+                              if (clockTv != null) clockTv.setText(t);
+                              if (batTv != null) batTv.setText(lvl >= 0 ? lvl + "%" : "--%");
+                          }
+                      };
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_systemui);
+                          clockTv = (TextView) findViewById(R.id.dm_clock);
+                          batTv = (TextView) findViewById(R.id.dm_bat);
+                          statusTv = (TextView) findViewById(R.id.dm_fw_status);
+                          ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                          ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                          if (am != null) am.getMemoryInfo(mi);
+                          statusTv.setText("DM Theme | SDK " + Build.VERSION.SDK_INT + " | Free RAM: " + (mi.availMem / (1024 * 1024)) + " MB");
+                          ((Button) findViewById(R.id.dm_btn_wifi)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) {
+                                  try {
+                                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                                      if (wm != null) { boolean n = !wm.isWifiEnabled(); wm.setWifiEnabled(n); statusTv.setText("Wi-Fi -> " + (n ? "ON" : "OFF")); }
+                                  } catch (Exception e) { statusTv.setText("Wi-Fi err"); }
+                              }
+                          });
+                          ((Button) findViewById(R.id.dm_btn_bt)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) {
+                                  try {
+                                      BluetoothAdapter ba = BluetoothAdapter.getDefaultAdapter();
+                                      if (ba != null) { if (ba.isEnabled()) { ba.disable(); statusTv.setText("BT -> OFF"); } else { ba.enable(); statusTv.setText("BT -> ON"); } }
+                                  } catch (Exception e) { statusTv.setText("BT err"); }
+                              }
+                          });
+                          ((Button) findViewById(R.id.dm_btn_settings)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {} }
+                          });
+                      }
+                      @Override protected void onResume() { super.onResume(); registerReceiver(rx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); }
+                      @Override protected void onPause() { super.onPause(); try { unregisterReceiver(rx); } catch (Exception ignored) {} }
+                  }'''
+              },
+              {
+                  "slug": "launcher",
+                  "module": "DMLauncher",
+                  "label": "DM Home",
+                  "perms": [],
+                  "is_home": True,
+                  "layout_name": "activity_launcher.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent"
+                      android:orientation="vertical" android:padding="8dp">
+                      <EditText android:id="@+id/dm_filter" android:layout_width="match_parent"
+                          android:layout_height="44dp" android:hint="DM Search..." android:singleLine="true" />
+                      <ListView android:id="@+id/dm_apps" android:layout_width="match_parent" android:layout_height="match_parent" />
+                  </LinearLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.content.Intent;
+                  import android.content.pm.ResolveInfo;
+                  import android.os.Bundle;
+                  import android.text.Editable;
+                  import android.text.TextWatcher;
+                  import android.view.View;
+                  import android.widget.AdapterView;
+                  import android.widget.ArrayAdapter;
+                  import android.widget.EditText;
+                  import android.widget.ListView;
+                  import java.util.ArrayList;
+                  import java.util.Collections;
+                  import java.util.Comparator;
+                  import java.util.List;
+
+                  public class MainActivity extends Activity {
+                      private final List<ResolveInfo> all = new ArrayList<ResolveInfo>();
+                      private final List<ResolveInfo> shown = new ArrayList<ResolveInfo>();
+                      private ArrayAdapter<String> adapter;
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_launcher);
+                          Intent q = new Intent(Intent.ACTION_MAIN, null); q.addCategory(Intent.CATEGORY_LAUNCHER);
+                          List<ResolveInfo> r = getPackageManager().queryIntentActivities(q, 0);
+                          if (r != null) {
+                              Collections.sort(r, new Comparator<ResolveInfo>() {
+                                  @Override public int compare(ResolveInfo x, ResolveInfo y) {
+                                      return x.loadLabel(getPackageManager()).toString().compareToIgnoreCase(y.loadLabel(getPackageManager()).toString());
+                                  }
+                              });
+                              all.addAll(r);
+                          }
+                          ListView lv = (ListView) findViewById(R.id.dm_apps);
+                          adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<String>());
+                          lv.setAdapter(adapter);
+                          refilter("");
+                          lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                              @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                                  try { Intent i = getPackageManager().getLaunchIntentForPackage(shown.get(pos).activityInfo.packageName); if (i != null) startActivity(i); } catch (Exception ignored) {}
+                              }
+                          });
+                          ((EditText) findViewById(R.id.dm_filter)).addTextChangedListener(new TextWatcher() {
+                              @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                              @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refilter(s.toString()); }
+                              @Override public void afterTextChanged(Editable s) {}
+                          });
+                      }
+                      private void refilter(String f) {
+                          shown.clear();
+                          List<String> names = new ArrayList<String>();
+                          String q = f.trim().toLowerCase();
+                          for (ResolveInfo r : all) {
+                              String lbl = r.loadLabel(getPackageManager()).toString();
+                              if (q.isEmpty() || lbl.toLowerCase().contains(q)) { shown.add(r); names.add(lbl); }
+                          }
+                          adapter.clear(); adapter.addAll(names); adapter.notifyDataSetChanged();
+                      }
+                  }'''
+              },
+              {
+                  "slug": "settings",
+                  "module": "DMSettings",
+                  "label": "DM Settings",
+                  "perms": ["android.permission.ACCESS_WIFI_STATE", "android.permission.CHANGE_WIFI_STATE"],
+                  "is_home": False,
+                  "layout_name": "activity_settings.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent"
+                      android:orientation="vertical" android:padding="10dp">
+                      <TextView android:id="@+id/dm_sys_header" android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:background="#121923" android:padding="10dp" android:textColor="#00D8FF" />
+                      <ListView android:id="@+id/dm_settings_list" android:layout_width="match_parent"
+                          android:layout_height="match_parent" android:layout_marginTop="8dp" />
+                  </LinearLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.content.Intent;
+                  import android.os.Build;
+                  import android.os.Bundle;
+                  import android.provider.Settings;
+                  import android.view.View;
+                  import android.widget.AdapterView;
+                  import android.widget.ArrayAdapter;
+                  import android.widget.ListView;
+                  import android.widget.TextView;
+                  import android.widget.Toast;
+
+                  public class MainActivity extends Activity {
+                      private static final String[] ITEMS = {"Wi-Fi", "Bluetooth", "Display", "Sound", "Storage", "Apps", "Developer Options", "About"};
+                      private static final String[] ACTS = {
+                          Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_BLUETOOTH_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS,
+                          Settings.ACTION_SOUND_SETTINGS, Settings.ACTION_INTERNAL_STORAGE_SETTINGS, Settings.ACTION_APPLICATION_SETTINGS,
+                          Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, Settings.ACTION_DEVICE_INFO_SETTINGS
+                      };
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_settings);
+                          ((TextView) findViewById(R.id.dm_sys_header)).setText("DM CyanogenMod-style | " + Build.MODEL + " | API " + Build.VERSION.SDK_INT);
+                          ListView lv = (ListView) findViewById(R.id.dm_settings_list);
+                          lv.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, ITEMS));
+                          lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                              @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                                  try { startActivity(new Intent(ACTS[pos])); } catch (Exception e) { Toast.makeText(MainActivity.this, "Unavailable", Toast.LENGTH_SHORT).show(); }
+                              }
+                          });
+                      }
+                  }'''
+              },
+              {
+                  "slug": "files",
+                  "module": "DMFiles",
+                  "label": "DM Files",
+                  "perms": ["android.permission.READ_EXTERNAL_STORAGE"],
+                  "is_home": False,
+                  "layout_name": "activity_files.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                      android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp">
+                      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                          <Button android:id="@+id/dm_up" android:layout_width="wrap_content" android:layout_height="42dp" android:text="Up" />
+                          <TextView android:id="@+id/dm_path" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingLeft="8dp" android:textColor="#00D8FF" />
+                      </LinearLayout>
+                      <ListView android:id="@+id/dm_files" android:layout_width="match_parent" android:layout_height="match_parent" />
+                  </LinearLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.os.Bundle;
+                  import android.os.Environment;
+                  import android.view.View;
+                  import android.widget.AdapterView;
+                  import android.widget.ArrayAdapter;
+                  import android.widget.Button;
+                  import android.widget.ListView;
+                  import android.widget.TextView;
+                  import java.io.File;
+                  import java.util.ArrayList;
+                  import java.util.Arrays;
+                  import java.util.List;
+
+                  public class MainActivity extends Activity {
+                      private File cur;
+                      private File[] arr = new File[0];
+                      private ArrayAdapter<String> ad;
+                      private TextView pathTv;
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_files);
+                          pathTv = (TextView) findViewById(R.id.dm_path);
+                          ListView lv = (ListView) findViewById(R.id.dm_files);
+                          ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<String>());
+                          lv.setAdapter(ad);
+                          cur = Environment.getExternalStorageDirectory();
+                          open(cur);
+                          ((Button) findViewById(R.id.dm_up)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) { if (cur != null && cur.getParentFile() != null) open(cur.getParentFile()); }
+                          });
+                          lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                              @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { if (pos >= 0 && pos < arr.length && arr[pos].isDirectory()) open(arr[pos]); }
+                          });
+                      }
+                      private void open(File d) {
+                          if (d == null || !d.exists()) return;
+                          cur = d; pathTv.setText(d.getAbsolutePath());
+                          File[] l = d.listFiles(); arr = (l != null) ? l : new File[0]; Arrays.sort(arr);
+                          List<String> out = new ArrayList<String>();
+                          for (File f : arr) out.add((f.isDirectory() ? "[D] " : "[F] ") + f.getName());
+                          ad.clear(); ad.addAll(out); ad.notifyDataSetChanged();
+                      }
+                  }'''
+              },
+              {
+                  "slug": "camera",
+                  "module": "DMCamera",
+                  "label": "DM Camera",
+                  "perms": ["android.permission.CAMERA"],
+                  "is_home": False,
+                  "layout_name": "activity_camera.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
+                      <SurfaceView android:id="@+id/dm_cam_sv" android:layout_width="match_parent" android:layout_height="match_parent" />
+                      <TextView android:id="@+id/dm_cam_msg" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:layout_gravity="bottom|center_horizontal" android:background="#AA05070A" android:padding="10dp" android:textColor="#00D8FF" />
+                  </FrameLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.hardware.Camera;
+                  import android.os.Bundle;
+                  import android.view.SurfaceHolder;
+                  import android.view.SurfaceView;
+                  import android.widget.TextView;
+
+                  public class MainActivity extends Activity implements SurfaceHolder.Callback {
+                      private Camera cam;
+                      private TextView msg;
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_camera);
+                          msg = (TextView) findViewById(R.id.dm_cam_msg);
+                          ((SurfaceView) findViewById(R.id.dm_cam_sv)).getHolder().addCallback(this);
+                      }
+                      @Override public void surfaceCreated(SurfaceHolder h) {
+                          try { cam = Camera.open(); cam.setPreviewDisplay(h); cam.startPreview(); msg.setText("DM Camera Active"); }
+                          catch (Exception e) { msg.setText("Camera unavailable"); }
+                      }
+                      @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hgt) {}
+                      @Override public void surfaceDestroyed(SurfaceHolder h) { if (cam != null) { try { cam.stopPreview(); cam.release(); } catch (Exception ignored) {} cam = null; } }
+                  }'''
+              },
+              {
+                  "slug": "terminal",
+                  "module": "DMTerminal",
+                  "label": "DM Shell",
+                  "perms": [],
+                  "is_home": False,
+                  "layout_name": "activity_terminal.xml",
+                  "layout": '''<?xml version="1.0" encoding="utf-8"?>
+                  <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp">
+                      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                          <EditText android:id="@+id/dm_cmd" android:layout_width="0dp" android:layout_height="42dp" android:layout_weight="1" android:singleLine="true" android:text="id" />
+                          <Button android:id="@+id/dm_run" android:layout_width="wrap_content" android:layout_height="42dp" android:text="Run" />
+                      </LinearLayout>
+                      <ScrollView android:layout_width="match_parent" android:layout_height="match_parent">
+                          <TextView android:id="@+id/dm_out" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#00D8FF" android:typeface="monospace" />
+                      </ScrollView>
+                  </LinearLayout>''',
+                  "java": '''
+                  import android.app.Activity;
+                  import android.os.Bundle;
+                  import android.view.View;
+                  import android.widget.Button;
+                  import android.widget.EditText;
+                  import android.widget.TextView;
+                  import java.io.BufferedReader;
+                  import java.io.InputStreamReader;
+
+                  public class MainActivity extends Activity {
+                      @Override protected void onCreate(Bundle b) {
+                          super.onCreate(b);
+                          setContentView(R.layout.activity_terminal);
+                          final EditText cmd = (EditText) findViewById(R.id.dm_cmd);
+                          final TextView out = (TextView) findViewById(R.id.dm_out);
+                          ((Button) findViewById(R.id.dm_run)).setOnClickListener(new View.OnClickListener() {
+                              @Override public void onClick(View v) {
+                                  String line = cmd.getText().toString().trim();
+                                  if (line.isEmpty()) return;
+                                  BufferedReader br = null;
+                                  StringBuilder sb = new StringBuilder();
+                                  try {
+                                      Process p = new ProcessBuilder("/system/bin/sh", "-c", line).redirectErrorStream(true).start();
+                                      br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                                      String l; while ((l = br.readLine()) != null) sb.append(l).append("\\n");
+                                      p.waitFor();
+                                  } catch (Exception e) { sb.append(e.getMessage()); }
+                                  finally { try { if (br != null) br.close(); } catch (Exception ignored) {} }
+                                  out.setText(sb.toString());
+                              }
+                          });
+                      }
+                  }'''
+              },
           ]
 
-          count = 0
-          with open("devices.csv", newline="", encoding="utf-8") as f:
-              for row in csv.DictReader(f):
-                  code = (row.get("codename") or "").strip()
-                  if not code:
-                      continue
-                  brand = "samsung"
-                  model = (row.get("model") or code).strip()
-                  platform = (row.get("platform") or "msm7x27").strip()
-
-                  dev_dir = f"device/{brand}/{code}"
-                  ker_dir = f"kernel/{brand}/{platform}"
-                  vnd_dir = f"vendor/{brand}/{code}"
-                  app_dir = f"{dev_dir}/apps/DyanoExample"
-
-                  os.makedirs(dev_dir, exist_ok=True)
-                  os.makedirs(ker_dir, exist_ok=True)
-                  os.makedirs(f"{vnd_dir}/proprietary", exist_ok=True)
-                  os.makedirs(f"{app_dir}/src/com/dyanogenmod/example", exist_ok=True)
-
-                  mk_path = f"{dev_dir}/dm_{code}.mk"
-                  if not os.path.exists(mk_path):
-                      with open(mk_path, "w", encoding="utf-8") as out:
-                          out.write(
-                              "$(call inherit-product, vendor/dyano/config/common.mk)\n"
-                              "PRODUCT_BRAND := Dyanogenmod\n"
-                              "PRODUCT_MANUFACTURER := samsung\n"
-                              f"PRODUCT_NAME := dm_{code}\n"
-                              f"PRODUCT_DEVICE := {code}\n"
-                              f"PRODUCT_MODEL := {model}\n"
-                              "PRODUCT_PACKAGES += DyanoExample\n"
-                              f"PRODUCT_COPY_FILES += device/{brand}/{code}/fstab.{code}:root/fstab.{code}\n"
-                          )
-
-                  board_path = f"{dev_dir}/BoardConfig.mk"
-                  if not os.path.exists(board_path):
-                      with open(board_path, "w", encoding="utf-8") as out:
-                          out.write(
-                              "TARGET_ARCH := arm\n"
-                              "TARGET_ARCH_VARIANT := armv6-vfp\n"
-                              "TARGET_CPU_ABI := armeabi-v6l\n"
-                              "TARGET_CPU_ABI2 := armeabi\n"
-                              "TARGET_CPU_VARIANT := arm1136j-s\n"
-                              f"TARGET_BOARD_PLATFORM := {platform}\n"
-                          )
-
-                  extras = {
-                      f"{dev_dir}/AndroidProducts.mk": f"PRODUCT_MAKEFILES := \\\n    $(LOCAL_DIR)/dm_{code}.mk\n",
-                      f"{dev_dir}/vendorsetup.sh": f"add_lunch_combo dm_{code}-userdebug\n",
-                      f"{dev_dir}/init.{code}.rc": f"on boot\n    setprop ro.dyanogenmod.device {code}\n",
-                      f"{dev_dir}/system.prop": f"ro.dyanogenmod.brand=Dyanogenmod\nro.dyanogenmod.app=com.dyanogenmod.example\nro.dyanogenmod.device={code}\n",
-                      f"{dev_dir}/fstab.{code}": "/dev/block/mmcblk0p2 /system ext4 ro wait\n",
-                      f"{ker_dir}/defconfig_dm_armv6": "CONFIG_CPU_V6=y\nCONFIG_VFP=y\n",
-                      f"{vnd_dir}/dm_{code}-vendor.mk": f"# Dyanogenmod vendor entry for {code}\n",
-                      f"{app_dir}/AndroidManifest.xml": '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dyanogenmod.example"><application android:label="Dyanogenmod Example" /></manifest>\n',
-                      f"{app_dir}/Android.mk": "LOCAL_PATH := $(call my-dir)\ninclude $(CLEAR_VARS)\nLOCAL_MODULE := DyanoExample\nLOCAL_PACKAGE_NAME := DyanoExample\nLOCAL_SRC_FILES := $(call all-java-files-under, src)\ninclude $(BUILD_PACKAGE)\n",
-                  }
-                  for path, content in extras.items():
-                      if not os.path.exists(path):
-                          with open(path, "w", encoding="utf-8") as out:
-                              out.write(content)
-
-                  manifest_lines.append(f'  <project path="{dev_dir}" name="{dev_dir}" />')
-                  manifest_lines.append(f'  <project path="{ker_dir}" name="{ker_dir}" />')
-                  manifest_lines.append(f'  <project path="{vnd_dir}" name="{vnd_dir}" />')
-                  count += 1
-
-          manifest_lines.append("</manifest>")
-          with open("local_manifests/samsung_armv6.xml", "w", encoding="utf-8") as out:
-              out.write("\n".join(manifest_lines) + "\n")
-          print(f"Prepared {count} Samsung ARMv6 devices.")
+          mods = []
+          for app in APPS:
+              mod = app["module"]
+              mods.append(mod)
+              pkg = f"com.dyanogenmod.{app['slug']}"
+              root = os.path.join("distro_sdk/apps", mod)
+              src = os.path.join(root, "src", pkg.replace(".", "/"))
+              lay = os.path.join(root, "res", "layout")
+              val = os.path.join(root, "res", "values")
+              os.makedirs(src, exist_ok=True); os.makedirs(lay, exist_ok=True); os.makedirs(val, exist_ok=True)
+              perms = "\n".join([f'  <uses-permission android:name="{p}" />' for p in app["perms"]])
+              home = '\n        <category android:name="android.intent.category.HOME" />\n        <category android:name="android.intent.category.DEFAULT" />' if app["is_home"] else ""
+              open(os.path.join(root, "AndroidManifest.xml"), "w", encoding="utf-8").write(
+                  f'<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}">\n'
+                  f'  <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />\n{perms}\n'
+                  f'  <application android:label="@string/app_name" android:theme="@style/Theme.DM">\n'
+                  f'    <activity android:name=".MainActivity" android:exported="true"><intent-filter>'
+                  f'<action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" />{home}'
+                  f'</intent-filter></activity>\n  </application>\n</manifest>\n'
+              )
+              open(os.path.join(val, "strings.xml"), "w", encoding="utf-8").write(f'<resources><string name="app_name">{app["label"]}</string></resources>\n')
+              open(os.path.join(val, "styles.xml"), "w", encoding="utf-8").write(DM_THEME_XML.strip() + "\n")
+              open(os.path.join(lay, app["layout_name"]), "w", encoding="utf-8").write(app["layout"].strip() + "\n")
+              open(os.path.join(src, "MainActivity.java"), "w", encoding="utf-8").write(f"package {pkg};\n" + app["java"].strip() + "\n")
+          open("distro_sdk/apps/apps_list.mk", "w", encoding="utf-8").write("PRODUCT_PACKAGES += " + " ".join(mods) + "\n")
           PY
 
-      - name: Commit and push to dm-4.4 only
+      - name: Compile, DEX (API 19), zipalign, sign & verify APKs
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/28.0.3"
+          PLAT="$ANDROID_HOME/platforms/android-28/android.jar"
+          mkdir -p /tmp/ks
+          keytool -genkeypair -v -keystore /tmp/ks/dm.keystore -storepass android -alias dm -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=DM,O=Dyanogenmod,C=EG" >/dev/null 2>&1
+
+          for app_dir in distro_sdk/apps/DM*; do
+            [ -d "$app_dir" ] || continue
+            name="$(basename "$app_dir")"
+            obj="/tmp/obj/$name"
+            mkdir -p "$obj/gen" "$obj/classes"
+            "$BT/aapt" package -f -m -J "$obj/gen" -M "$app_dir/AndroidManifest.xml" -S "$app_dir/res" -I "$PLAT"
+            find "$app_dir/src" "$obj/gen" -name "*.java" > "$obj/sources.txt"
+            javac -encoding UTF-8 -source 1.7 -target 1.7 -bootclasspath "$PLAT" -d "$obj/classes" @"$obj/sources.txt"
+            "$BT/dx" --dex --min-sdk-version=19 --output="$obj/classes.dex" "$obj/classes"
+            "$BT/aapt" package -f -M "$app_dir/AndroidManifest.xml" -S "$app_dir/res" -I "$PLAT" -F "$obj/unsigned.apk"
+            (cd "$obj" && "$BT/aapt" add -f unsigned.apk classes.dex >/dev/null)
+            "$BT/zipalign" -f 4 "$obj/unsigned.apk" "$obj/aligned.apk"
+            "$BT/apksigner" sign --ks /tmp/ks/dm.keystore --ks-pass pass:android --ks-key-pass pass:android \
+              --out "vendor/dyano/app/${name}.apk" "$obj/aligned.apk"
+            "$BT/apksigner" verify "vendor/dyano/app/${name}.apk"
+          done
+          ls -lh vendor/dyano/app/
+
+      - name: Commit and push to current branch
+        if: ${{ env.PUSH_CHANGES == 'true' }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
+          git add distro_sdk vendor/dyano
           if ! git diff --cached --quiet; then
-            git commit -m "feat(dm-4.4): complete Samsung ARMv6 tree, store slot, bootanimation, and example app"
-            git push origin HEAD:dm-4.4
+            git commit -m "build: DM theme & com.dyanogenmod APKs on ${CURRENT_BRANCH}"
+            git push origin "HEAD:${CURRENT_BRANCH}"
           fi
+
+      - name: Upload signed APKs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dm-signed-apks
+          path: vendor/dyano/app/*.apk
