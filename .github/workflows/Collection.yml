@@ -1,4 +1,4 @@
-name: DM Full Unpack, APKs, Artifacts & Repo Sync
+name: Dyano ARMv6 All-In-One (Tree, Unpack, APKs & Sync)
 
 on:
   workflow_dispatch:
@@ -24,7 +24,7 @@ on:
           - "true"
           - "false"
       push_to_repo:
-        description: "Commit & push APKs, profiles, extracted Odin/PL & reports to branch"
+        description: "Commit & push tree, APKs, drafts & reports to branch"
         required: true
         default: "true"
         type: choice
@@ -57,7 +57,7 @@ jobs:
           if [ -f "README.md" ]; then
             cp -f "README.md" "${TMP_KEEP}/README.md"
           else
-            printf "# DM ARMv6 Workspace\n" > "${TMP_KEEP}/README.md"
+            printf "# Dyano ARMv6 Workspace\n" > "${TMP_KEEP}/README.md"
           fi
 
           find .github/workflows -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) \
@@ -92,6 +92,7 @@ jobs:
       matrix:
         include:
           - device: tassve
+            grp: broadcom
             model: GT-S5570I
             chip: BCM21553
             sys_dev: /dev/stl9
@@ -99,6 +100,7 @@ jobs:
             data_dev: /dev/stl11
             url: "https://www.mediafire.com/download/kmvw7md6yh0vylc/OJP-S5570IJPLC1--www.SamSony.net--.rar?dkey=n363lv2ck28&r=36"
           - device: totoro
+            grp: broadcom
             model: GT-S5360
             chip: BCM21553
             sys_dev: /dev/stl9
@@ -106,6 +108,7 @@ jobs:
             data_dev: /dev/stl11
             url: "https://ava3.androidfilehost.com/dl/drDQkS5uJI_UU9w2LMJvUw/1798225391/5862345805528056594/GT-S5360_MID_S5360JPMI1_S5360OJPMI1_20131011082116.zip"
           - device: cooperve
+            grp: broadcom
             model: GT-S5830I
             chip: BCM21553
             sys_dev: /dev/stl9
@@ -113,6 +116,7 @@ jobs:
             data_dev: /dev/stl11
             url: "https://www.mediafire.com/download/99pd6s5p85l1m11/S5830IJPLB1_S6830IOJPLA5_OJP--www.SamSony.net--.rar?dkey=3ff9zzek8uj&r=1951"
           - device: tass
+            grp: qualcomm
             model: GT-S5570
             chip: MSM7x27
             sys_dev: /dev/block/mtdblock0
@@ -120,6 +124,7 @@ jobs:
             data_dev: /dev/block/mtdblock2
             url: "https://www.mediafire.com/download/fcue0de47wxsa3z/S5570JPKT2_S5570OJPKT2_EGY--www.samsony.net--.zip?dkey=b3f9t1h93r8&r=275"
           - device: gio
+            grp: qualcomm
             model: GT-S5660
             chip: MSM7x27
             sys_dev: /dev/block/mtdblock0
@@ -127,6 +132,7 @@ jobs:
             data_dev: /dev/block/mtdblock2
             url: "https://www.mediafire.com/download/d351a6paieslt83/S5660JPKT7_S5660OJPKT5_XSG--www.samsony.net--.zip?dkey=kfznl7kzbyr&r=1008"
           - device: cooper
+            grp: qualcomm
             model: GT-S5830
             chip: MSM7x27
             sys_dev: /dev/block/mtdblock0
@@ -134,6 +140,7 @@ jobs:
             data_dev: /dev/block/mtdblock2
             url: "https://www.mediafire.com/download/k9bz7s1jhztkod7/S5830JPKS2_S5830OJPKS2_XSG--www.samsony.net--.zip?dkey=ws7kl974pl0&r=1357"
           - device: beni
+            grp: qualcomm
             model: GT-S5670
             chip: MSM7x27
             sys_dev: /dev/block/mtdblock0
@@ -156,19 +163,24 @@ jobs:
             curl wget aria2 unrar p7zip-full tar unzip zip lz4 xz-utils cpio \
             file binwalk openjdk-8-jdk android-sdk-libsparse-utils
 
-      - name: Write isolated device profile & source manifest
+      - name: Init isolated device tree & KitKat drafts
         run: |
           set -euo pipefail
           DEV="${{ matrix.device }}"
+          GRP="${{ matrix.grp }}"
           MODEL="${{ matrix.model }}"
           CHIP="${{ matrix.chip }}"
           URL="${{ matrix.url }}"
 
-          mkdir -p "devices/${DEV}/init.d" "vendor/dm/stock_in/${DEV}" "extracted/${DEV}" "armv6_report/extracted_${DEV}/odin"
+          D_DIR="devices/${GRP}/${DEV}"
+          K_DIR="kitkat_drafts/${DEV}"
+          mkdir -p "${D_DIR}/init.d" "vendor/dm/stock_in/${DEV}" "extracted/${DEV}" \
+            "armv6_report/extracted_${DEV}/odin" "${K_DIR}"
 
-          cat <<EOF > "devices/${DEV}/profile.env"
+          cat <<EOF > "${D_DIR}/profile.env"
           MODEL=${MODEL}
           CODENAME=${DEV}
+          GROUP=${GRP}
           CHIPSET=${CHIP}
           ABI=armeabi-v6l
           SDK=19
@@ -179,9 +191,39 @@ jobs:
 
           cat <<EOF > "vendor/dm/stock_in/${DEV}/source.env"
           DEVICE=${DEV}
+          GROUP=${GRP}
           MODEL=${MODEL}
           CHIPSET=${CHIP}
           URL=${URL}
+          EOF
+
+          cat <<EOF > "${K_DIR}/BoardConfig.mk"
+          # Draft KitKat (4.4) config placeholder for ${DEV} (${MODEL})
+          TARGET_ARCH := arm
+          TARGET_CPU_ABI := armeabi-v6l
+          TARGET_BOARD_PLATFORM := ${CHIP}
+          EOF
+
+          cat <<EOF > "${K_DIR}/AndroidProducts.mk"
+          PRODUCT_MAKEFILES := \$(LOCAL_DIR)/device_${DEV}.mk
+          EOF
+
+          cat <<EOF > "${K_DIR}/device_${DEV}.mk"
+          # Draft product makefile for ${DEV} (${MODEL})
+          LOCAL_PATH := device/${GRP}/${DEV}
+          \$(call inherit-product-if-exists, vendor/dm/dm_apps.mk)
+          EOF
+
+          : > "${K_DIR}/proprietary-blobs.txt"
+
+          cat <<'EOF' > .gitignore
+          extracted/
+          *.img
+          *.rfs
+          *.tar.md5
+          *.rar
+          DM-*-odin-pack.zip
+          /tmp/
           EOF
 
       - name: Fetch & verify archive (reject HTML or small error pages)
@@ -222,6 +264,7 @@ jobs:
 
           {
             echo "DEVICE=${DEV}"
+            echo "GROUP=${{ matrix.grp }}"
             echo "MODEL=${{ matrix.model }}"
             echo "CHIPSET=${{ matrix.chip }}"
             echo "STATUS=${STATUS}"
@@ -233,7 +276,7 @@ jobs:
 
           echo "ARCHIVE_STATUS=${STATUS}" >> "$GITHUB_ENV"
 
-      - name: Multi-method unpack & extract Odin / PL blobs
+      - name: Multi-method unpack, Odin/PL extract & hardware harvest
         if: ${{ env.ARCHIVE_STATUS == 'VERIFIED_ARCHIVE' }}
         run: |
           set -euo pipefail
@@ -241,7 +284,9 @@ jobs:
           SRC="vendor/dm/stock_in/${DEV}/stock_remote.bin"
           OUT_DIR="extracted/${DEV}"
           ODIN_OUT="armv6_report/extracted_${DEV}/odin"
+          HARVEST="armv6_report/harvest_${DEV}"
           REPORT="armv6_report/${DEV}_unpack_report.txt"
+          BLOBS="kitkat_drafts/${DEV}/proprietary-blobs.txt"
 
           7z x -y -o"${OUT_DIR}/m1_7z" "${SRC}" >/dev/null 2>&1 || true
           unrar x -o+ "${SRC}" "${OUT_DIR}/m2_rar/" >/dev/null 2>&1 || true
@@ -273,6 +318,8 @@ jobs:
           binwalk -e -C "${OUT_DIR}/m5_binwalk" "${SRC}" >/dev/null 2>&1 || true
 
           mkdir -p "${ODIN_OUT}/BL" "${ODIN_OUT}/AP" "${ODIN_OUT}/CP" "${ODIN_OUT}/CSC" "${ODIN_OUT}/PL" "${ODIN_OUT}/IMAGES"
+          mkdir -p "${HARVEST}/props" "${HARVEST}/init" "${HARVEST}/graphics" "${HARVEST}/radio_wifi" "${HARVEST}/boot_part"
+
           find "${OUT_DIR}" -type f | while IFS= read -r f; do
             bn="$(basename "$f")"
             ul="$(echo "$bn" | tr '[:upper:]' '[:lower:]')"
@@ -288,7 +335,17 @@ jobs:
             if [[ "$ul" == *.img || "$ul" == *.rfs || "$ul" == *.bin ]]; then
               cp -f "$f" "${ODIN_OUT}/IMAGES/" 2>/dev/null || true
             fi
+
+            case "$ul" in
+              *build.prop*|*default.prop*) cp -f "$f" "${HARVEST}/props/${DEV}_${bn}" 2>/dev/null || true ;;
+              init*.rc|*.rc)               cp -f "$f" "${HARVEST}/init/${DEV}_${bn}" 2>/dev/null || true ;;
+              *egl*|*gles*|*libgl*|*stagefright*) cp -f "$f" "${HARVEST}/graphics/" 2>/dev/null || true ;;
+              *modem*|*radio*|*bcm*firmware*|*nvram*|*wlan*|*wifi*) cp -f "$f" "${HARVEST}/radio_wifi/" 2>/dev/null || true ;;
+              *zimage*|*boot.img*|*recovery.img*|*param.lfs*|*vold.fstab*|*.pit) cp -f "$f" "${HARVEST}/boot_part/" 2>/dev/null || true ;;
+            esac
           done
+
+          find "${HARVEST}" -type f | sort | sed "s|^${HARVEST}/||" > "${BLOBS}"
 
           {
             echo "BL_COUNT=$(find "${ODIN_OUT}/BL" -type f | wc -l)"
@@ -297,6 +354,7 @@ jobs:
             echo "CSC_COUNT=$(find "${ODIN_OUT}/CSC" -type f | wc -l)"
             echo "PL_PIT_COUNT=$(find "${ODIN_OUT}/PL" -type f | wc -l)"
             echo "IMAGES_COUNT=$(find "${ODIN_OUT}/IMAGES" -type f | wc -l)"
+            echo "HARVEST_COUNT=$(find "${HARVEST}" -type f | wc -l)"
           } >> "${REPORT}"
           cat "${REPORT}"
 
@@ -378,17 +436,28 @@ jobs:
             "$BT/apksigner" verify "vendor/dm/app/${name}.apk"
           done
 
+          {
+            echo "PRODUCT_PACKAGES += \\"
+            for apk in vendor/dm/app/DM*.apk; do
+              [ -f "$apk" ] || continue
+              base="$(basename "$apk" .apk)"
+              echo "    ${base} \\"
+            done
+          } > vendor/dm/dm_apps.mk
+
       - name: Package device bundle for Artifact & Repo merge
         run: |
           set -euo pipefail
           DEV="${{ matrix.device }}"
+          GRP="${{ matrix.grp }}"
           STAGE="bundle_${DEV}"
           rm -rf "$STAGE"
-          mkdir -p "$STAGE/dm_apps" "$STAGE/odin_extracted" "$STAGE/profile" "$STAGE/report"
-          cp -f vendor/dm/app/*.apk "$STAGE/dm_apps/" 2>/dev/null || true
+          mkdir -p "$STAGE/dm_apps" "$STAGE/odin_extracted" "$STAGE/profile" "$STAGE/report" "$STAGE/draft"
+          cp -f vendor/dm/app/*.apk vendor/dm/dm_apps.mk "$STAGE/dm_apps/" 2>/dev/null || true
           cp -rf "armv6_report/extracted_${DEV}/odin/." "$STAGE/odin_extracted/" 2>/dev/null || true
-          cp -f "devices/${DEV}/profile.env" "vendor/dm/stock_in/${DEV}/source.env" "$STAGE/profile/" 2>/dev/null || true
+          cp -f "devices/${GRP}/${DEV}/profile.env" "vendor/dm/stock_in/${DEV}/source.env" "$STAGE/profile/" 2>/dev/null || true
           cp -f "armv6_report/${DEV}_unpack_report.txt" "armv6_report/${DEV}_headers.txt" "$STAGE/report/" 2>/dev/null || true
+          cp -rf "kitkat_drafts/${DEV}/." "$STAGE/draft/" 2>/dev/null || true
           zip -qr "DM-${DEV}-odin-pack.zip" "$STAGE"
 
       - name: Upload per-device artifact
@@ -400,6 +469,8 @@ jobs:
             DM-${{ matrix.device }}-odin-pack.zip
             armv6_report/${{ matrix.device }}_*
             vendor/dm/app/*.apk
+            vendor/dm/dm_apps.mk
+            kitkat_drafts/${{ matrix.device }}/*
 
   publish-to-repo:
     needs: [purge-branch, unpack-all-devices]
@@ -419,12 +490,13 @@ jobs:
           pattern: dm-device-*
           merge-multiple: false
 
-      - name: Assemble combined APKs, reports & summary
+      - name: Assemble combined APKs, drafts, reports & summary
         run: |
           set -euo pipefail
           mkdir -p vendor/dm/app armv6_report /tmp/dm_test_apks
 
           find /tmp/dm_artifacts -type f -name '*.apk' -exec cp -f {} vendor/dm/app/ \; -exec cp -f {} /tmp/dm_test_apks/ \;
+          find /tmp/dm_artifacts -type f -name 'dm_apps.mk' -exec cp -f {} vendor/dm/ \;
           find /tmp/dm_artifacts -type f -name '*_unpack_report.txt' -exec cp -f {} armv6_report/ \;
           find /tmp/dm_artifacts -type f -name '*_headers.txt' -exec cp -f {} armv6_report/ \;
 
@@ -432,31 +504,27 @@ jobs:
             base="$(basename "$z" .zip)"
             dev="${base#DM-}"
             dev="${dev%-odin-pack}"
-            mkdir -p "devices/${dev}" "vendor/dm/stock_in/${dev}" "armv6_report/extracted_${dev}/odin"
+            case "$dev" in
+              tassve|totoro|cooperve) grp="broadcom" ;;
+              *) grp="qualcomm" ;;
+            esac
+            mkdir -p "devices/${grp}/${dev}" "vendor/dm/stock_in/${dev}" "armv6_report/extracted_${dev}/odin" "kitkat_drafts/${dev}"
             unzip -qo "$z" -d "/tmp/unpack_${dev}"
-            cp -f "/tmp/unpack_${dev}/bundle_${dev}/profile/profile.env" "devices/${dev}/profile.env" 2>/dev/null || true
+            cp -f "/tmp/unpack_${dev}/bundle_${dev}/profile/profile.env" "devices/${grp}/${dev}/profile.env" 2>/dev/null || true
             cp -f "/tmp/unpack_${dev}/bundle_${dev}/profile/source.env" "vendor/dm/stock_in/${dev}/source.env" 2>/dev/null || true
             cp -rf "/tmp/unpack_${dev}/bundle_${dev}/odin_extracted/." "armv6_report/extracted_${dev}/odin/" 2>/dev/null || true
+            cp -rf "/tmp/unpack_${dev}/bundle_${dev}/draft/." "kitkat_drafts/${dev}/" 2>/dev/null || true
           done
 
           {
-            echo "# DM ARMv6 Summary Report"
+            echo "# Dyano ARMv6 Summary Report"
             echo ""
-            echo "| Device | Status | Size (bytes) | File Type | BL | AP | CP | CSC | PL/PIT |"
-            echo "| :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: |"
+            echo "| Device | Group | Status | Size (bytes) | BL | AP | CP | CSC | PL/PIT | Harvest |"
+            echo "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
             for r in armv6_report/*_unpack_report.txt; do
               [ -f "$r" ] || continue
               val() { grep -E "^$1=" "$r" | head -n1 | cut -d= -f2- || echo "0"; }
-              DEV=$(val DEVICE)
-              ST=$(val STATUS)
-              SZ=$(val SIZE_BYTES)
-              FD=$(val FILE_DESC | tr '|' '/')
-              BL=$(val BL_COUNT)
-              AP=$(val AP_COUNT)
-              CP=$(val CP_COUNT)
-              CS=$(val CSC_COUNT)
-              PL=$(val PL_PIT_COUNT)
-              echo "| ${DEV} | ${ST} | ${SZ} | ${FD} | ${BL:-0} | ${AP:-0} | ${CP:-0} | ${CS:-0} | ${PL:-0} |"
+              echo "| $(val DEVICE) | $(val GROUP) | $(val STATUS) | $(val SIZE_BYTES) | $(val BL_COUNT) | $(val AP_COUNT) | $(val CP_COUNT) | $(val CSC_COUNT) | $(val PL_PIT_COUNT) | $(val HARVEST_COUNT) |"
             done
           } > armv6_report/SUMMARY_ALL_DEVICES.md
           cat armv6_report/SUMMARY_ALL_DEVICES.md
@@ -473,6 +541,8 @@ jobs:
             armv6_report/*_unpack_report.txt
             armv6_report/*_headers.txt
             vendor/dm/app/*.apk
+            vendor/dm/dm_apps.mk
+            kitkat_drafts/*/*
 
       - name: Commit & push everything to branch
         if: ${{ inputs.push_to_repo == 'true' }}
@@ -484,7 +554,7 @@ jobs:
           git pull --rebase origin "${BRANCH}" || true
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "chore(dm): sync 11 APKs, device profiles, extracted Odin/PL & reports"
+            git commit -m "chore(dyano): init tree, unpack reports, drafts, 11 APKs & sync"
             git push origin "HEAD:${BRANCH}"
           else
             echo "No changes to commit."
