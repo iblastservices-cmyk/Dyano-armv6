@@ -1,4 +1,4 @@
-name: DM ARMv6 All-In-One (Tree + Repos + Audio + 11 Apps + Sign)
+name: DM ARMv6 All-In-One (Tree + Repos + Audio + 11 Apps + DMFrameworkRes + Sign)
 
 on:
   workflow_dispatch:
@@ -113,7 +113,7 @@ jobs:
 
           cat <<'EOF' > vendor/dm/security/dm_keys.mk
           # Debug standalone signing is used for APKs in vendor/dm/app.
-          # Replacing /system/priv-app/SystemUI on a ROM requires platform keys.
+          # Replacing /system/priv-app/SystemUI or framework-res.apk requires platform keys.
           DM_SIGNING_MODE := debug_standalone
           EOF
 
@@ -430,7 +430,7 @@ jobs:
           open("distro_sdk/apps/apps_list.mk", "w", encoding="utf-8").write("DM_CORE_APPS := " + " ".join(mods) + "\nPRODUCT_PACKAGES += $(DM_CORE_APPS)\n")
           PY
 
-      - name: Compile, zipalign, sign & verify APKs (API 19)
+      - name: Compile, zipalign, sign & verify APKs + DMFrameworkRes (API 19)
         if: ${{ env.BUILD_APKS == 'true' }}
         run: |
           set -euo pipefail
@@ -503,12 +503,45 @@ jobs:
             "$BT/apksigner" sign \
               --ks /tmp/ks/dm.keystore \
               --ks-pass pass:android \
-              --ks-key-pass pass:android \
+              --key-pass pass:android \
               --out "vendor/dm/app/${name}.apk" \
               "$obj/aligned.apk"
 
             "$BT/apksigner" verify "vendor/dm/app/${name}.apk"
           done
+
+          # حزمة موارد/ثيم DM مستقلة للمعاينة فقط (ليست بديلًا لـ framework-res.apk الأصلي)
+          mkdir -p /tmp/obj/DMFrameworkRes/res/values
+          cat <<'EOF' > /tmp/obj/DMFrameworkRes/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.dyanogenmod.frameworkres">
+            <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />
+            <application android:hasCode="false" android:label="DM Framework Res" />
+          </manifest>
+          EOF
+          cat <<'EOF' > /tmp/obj/DMFrameworkRes/res/values/colors.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="dm_bg">#0A0E14</color>
+              <color name="dm_panel">#121923</color>
+              <color name="dm_cyan">#00D8FF</color>
+          </resources>
+          EOF
+          "$BT/aapt" package -f \
+            -M /tmp/obj/DMFrameworkRes/AndroidManifest.xml \
+            -S /tmp/obj/DMFrameworkRes/res \
+            -I "$PLAT" \
+            -F /tmp/obj/DMFrameworkRes/unsigned.apk
+          "$BT/zipalign" -f 4 /tmp/obj/DMFrameworkRes/unsigned.apk /tmp/obj/DMFrameworkRes/aligned.apk
+          "$BT/apksigner" sign \
+            --ks /tmp/ks/dm.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "vendor/dm/app/DMFrameworkRes.apk" \
+            /tmp/obj/DMFrameworkRes/aligned.apk
+          "$BT/apksigner" verify "vendor/dm/app/DMFrameworkRes.apk"
+
           ls -lh vendor/dm/app/
 
       - name: Write completion checklist
@@ -530,7 +563,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add manifest build vendor distro_sdk device kernel hardware system frameworks external armv6_report
           if ! git diff --cached --quiet; then
-            git commit -m "feat(dm-armv6): full standalone tree, repos, audio & 11 signed APKs on ${CURRENT_BRANCH}"
+            git commit -m "feat(dm-armv6): full standalone tree, repos, audio, 11 APKs & DMFrameworkRes on ${CURRENT_BRANCH}"
             git push origin "HEAD:${CURRENT_BRANCH}"
           fi
 
